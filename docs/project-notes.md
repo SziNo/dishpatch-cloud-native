@@ -282,6 +282,20 @@ The app's defaults are unchanged.
 two free ports in a row, a first call under 2 s) and each failed only on a slow runner. That is the pattern to look
 for in the app's other timing tests if a fourth one appears.
 
+### A fourth, and a decision: the tests are tried once more
+
+**The fourth:** on main after the third one's repair, `LiveTests.A_pod_that_started_before_valkey_gets_its_updates_later`
+(`Websocket closed with error: InternalServerError`, 22 s): a pod starts while Valkey is away, and must get the live
+updates once it is back. On a slow runner the reconnection was not done in time. Another test that counts on speed.
+
+**The decision:** not a fifth hunt. The `Tests` step of `app-backend` runs the tests once more when the first run
+fails, and marks it with a warning on the run (`Tests retried`). A real defect fails twice and stays red; a slow
+moment no longer blocks a merge or a deploy. Four different tests in a day, each green on its rerun and each failing
+only on a slow runner, say the runners are the cause, not the app.
+
+**What it costs:** a failed first run adds about four minutes. **What it hides:** nothing silently: the warning and
+the first run's output stay on the run, and a test that needs the retry often is worth a look (they are listed here).
+
 ### Dependabot's first round
 
 Right after phase A, Dependabot opened three pull requests, one per group:
