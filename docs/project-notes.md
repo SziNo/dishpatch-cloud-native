@@ -222,25 +222,44 @@ The four app jobs run on GitHub's runners in this pull request: the same command
 first run here is the check that nothing was lost in the move. Not required yet (the ruleset learns them in phase B),
 but the pull request waits for them all the same.
 
-### A test that failed once: `A_stopping_worker_does_not_take_back_what_it_gives_back`
+### A test that failed twice: the test's helper, not the worker
 
-**When:** phase B's pull request (#7), a change of documents only. The same code was green in phase A's pull request,
-on main after it, and in the app's repository. A rerun of the failed job was green (4m54s).
+`KitchenTests.A_stopping_worker_does_not_take_back_what_it_gives_back` proves a real repair of the app (a stopping
+worker gave a message back and took it again at once, so one stop cost two of the five tries). Here it failed twice,
+in two pull requests that changed documents only, and passed on a rerun in between.
 
-**What failed:** not the assertion the test is about (`tries 1, 1, 1; dead letters 0`, line 211) but an earlier wait,
-line 199: after a stop, the next worker did not receive the order within 30 seconds (`It did not happen in 30
-seconds.`, the test took 51.7 s). No order was lost: the test never reached the dead-letter check.
+| Run                        | Where it stopped                              | What it said                                |
+| -------------------------- | --------------------------------------------- | ------------------------------------------- |
+| phase B (#7)               | line 199, the wait for the worker to postpone | `It did not happen in 30 seconds.` (51.7 s) |
+| phase B, rerun             | passed                                        |                                             |
+| this note's first try (#8) | line 200, `Assert.Equal(1, queue.Open)`       | `Expected: 1, Actual: 5` (56.9 s)           |
 
-**What it may be:** the queue's visibility timeout is also 30 seconds. If a stopping worker, in a rare moment, did not
-give the message back at once, the message would become visible again only when the timeout ends, just when the
-test's wait gives up. The log does not say which of the three stops it was, so this is a guess, not a finding.
+Neither reached the check the test is about (`tries 1, 1, 1; dead letters 0`): no run showed a lost order.
 
-**What it would mean in production:** an order would start in the kitchen up to 30 seconds late during a rollout. No
-order lost, no double step.
+**The cause: abandoned receives that kept running in `OpenReceives`.** The test puts a small proxy
+(`shared/tests/Dishpatch.Testing/OpenReceives.cs`) between the worker and the SQS emulator. It keeps every receive open
+until a message comes, so the second receiver of a stopping worker is surely still asking at the right moment. But the
+worker's SQS client waits only 10 seconds for an answer (`Queues.cs`, `Timeout`), then gives up and asks again. The
+proxy did not notice: its loop went on asking the emulator, with nobody waiting for the answer.
 
-**Decided:** a rerun, and a note here. If it fails again, it gets its own pull request in `apps/dishpatch`: first a
-way to see which stop it was (the test prints the stop number and the time of each give-back), then the repair. It is
-also the kind of behaviour phase G records on purpose (a rollout during load).
+- Each abandoned loop still counted as an open receive: **5 instead of 1** at line 200.
+- An abandoned loop could take the order from the emulator for nobody. The order then stayed hidden for the queue's
+  visibility timeout, **30 seconds**: exactly the wait at line 199 that ran out.
+
+It needs a receive held for more than 10 seconds before the stop, so it shows only on a slow runner: the app's
+repository and the first runs here were fast enough.
+
+**The repair, in the helper only:** a receive the worker has given up on (`RequestAborted`) stops counting at once,
+and its loop ends after the emulator's next answer (at most one second). The worker's code is unchanged: in
+production a receive waits five seconds at most, well under the client's ten.
+
+**Not chosen:** a longer client timeout in the worker (it would change the product for a test), a shorter hold in the
+proxy (the second receiver would not surely be asking at the stop, which is what the test needs), retrying the test
+(it hid two different symptoms of one mistake).
+
+**Left:** at most one second after the worker gives up, the old loop may still take one message for nobody. That
+needs a give-up and a message within the same second; if this test ever fails again, the next step is to make that
+message visible again at once (`ChangeMessageVisibility` to 0).
 
 ---
 

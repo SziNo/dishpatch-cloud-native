@@ -60,3 +60,9 @@ pointed outside it. Here the same check runs on `apps/dishpatch/` (`app-lint`).
 | `docs/before-the-platform.md`           | what the platform must give the app: phases C1 to E work from it, with a link                                                                               |
 | `docs/project-*.md`, the log, the brief | the app's own story                                                                                                                                         |
 | `.github/` (CI)                         | rewritten here as `app-ci.yml` and `app-observability.yml` (phase A)                                                                                        |
+
+## Changes since the copy
+
+| Date       | File                                             | Why                                                                                                                  |
+| ---------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-29 | `shared/tests/Dishpatch.Testing/OpenReceives.cs` | a test helper: a receive the worker gave up on kept running and took messages for nobody (project-notes.md, phase A) |
