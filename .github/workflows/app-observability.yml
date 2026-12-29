@@ -1,0 +1,50 @@
+# The Dishpatch application's observability check (apps/dishpatch): one order in Tempo, Loki and Prometheus, its trace
+# through every service and into the logs, on the local stack (apps/dishpatch/compose.observability.yaml).
+# Copied from the app's own repository (SziNo/dishpatch, .github/workflows/observability.yml, commit 592663b), with
+# the paths moved from apps/ to apps/dishpatch/.
+#
+# Not for pull requests, and not in the ruleset: its image is almost 4 GB. It runs after a merge that changes
+# apps/dishpatch, and by hand. If it is red, the next pull request repairs it.
+name: app-observability
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/dishpatch/**
+      - .github/workflows/app-observability.yml
+  workflow_dispatch:
+
+# No rights by default; the job asks only for what it needs.
+permissions: {}
+
+concurrency:
+  group: app-observability-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app-observability:
+    name: app-observability
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ hashFiles('apps/dishpatch/global.json', 'apps/dishpatch/**/packages.lock.json') }}
+          restore-keys: nuget-
+      # An empty folder on a cache miss: the build then downloads what it needs.
+      - name: The NuGet folder exists
+        run: mkdir -p ~/.nuget/packages
+      - name: Build the images
+        env:
+          GIT_COMMIT: ${{ github.sha }}
+        run: apps/dishpatch/scripts/build-images.sh "${GIT_COMMIT::7}" "$HOME/.nuget/packages"
+      # One order in Tempo, Loki and Prometheus: the trace goes through every service and into the logs.
+      - name: Observability check
+        run: apps/dishpatch/scripts/observability-check.sh

@@ -87,3 +87,93 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: analyzer
+
+  # ---------- Dishpatch: the application (apps/dishpatch), phase A ----------
+  # The app repository had only Dependabot alerts and security updates: its notes say version updates belong to the
+  # platform repository, so they start here. GitHub Actions are covered above, once.
+  #
+  # Updated BY HAND, together, because two files must change in one pull request (Dependabot opens one per ecosystem):
+  #   - the .NET SDK: apps/dishpatch/global.json (rollForward: disable) and the sdk image in the five Dockerfiles;
+  #   - Playwright: @playwright/test in frontend/package.json and the playwright image in compose.yaml
+  #     (scripts/browser-check.sh runs the npm package's tests in that image).
+
+  # The NuGet packages (Directory.Packages.props, central versions; the packages.lock.json files) and the dotnet-ef
+  # tool (.config/dotnet-tools.json)
+  - package-ecosystem: nuget
+    directory: /apps/dishpatch
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Budapest
+    cooldown:
+      default-days: 7
+    groups:
+      dishpatch-nuget:
+        patterns: ["*"]
+    commit-message:
+      prefix: dishpatch
+
+  # The frontend's npm packages
+  - package-ecosystem: npm
+    directory: /apps/dishpatch/frontend
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Budapest
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "@playwright/test" # by hand, with the playwright image (above)
+    groups:
+      dishpatch-npm:
+        patterns: ["*"]
+    commit-message:
+      prefix: dishpatch
+
+  # The base images of the five services: the aspnet runtime and k6 (the load generator)
+  - package-ecosystem: docker
+    directories:
+      - /apps/dishpatch/api
+      - /apps/dishpatch/payment-provider
+      - /apps/dishpatch/kitchen-worker
+      - /apps/dishpatch/dispatch-worker
+      - /apps/dishpatch/loadgen
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Budapest
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: dotnet/sdk # by hand, with global.json (above)
+    groups:
+      dishpatch-images:
+        patterns: ["*"]
+    commit-message:
+      prefix: dishpatch
+
+  # The images of the local stack (compose.yaml, compose.observability.yaml): PostgreSQL, Valkey, Keycloak, ElasticMQ,
+  # Grafana's otel-lgtm
+  - package-ecosystem: docker-compose
+    directory: /apps/dishpatch
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Budapest
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: playwright # by hand, with @playwright/test (above)
+      # PostgreSQL stays on 18: the platform's database is RDS for PostgreSQL 18 (phase C1). A new major is a
+      # decision of its own, for both.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+    groups:
+      dishpatch-compose:
+        patterns: ["*"]
+    commit-message:
+      prefix: dishpatch

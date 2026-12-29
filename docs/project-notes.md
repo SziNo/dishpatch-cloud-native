@@ -109,3 +109,115 @@ wrong answers. Each of these is checked again here, on a real application, in ph
 
 **Cost:** a phase is built, tried and torn down the same day, as before. The estimate comes in phase B, before
 anything is built.
+
+---
+
+## Phase A: the application in `apps/dishpatch/`
+
+### What was done
+
+- **The application was copied** from [dishpatch](https://github.com/SziNo/dishpatch) at commit `592663b` (its last
+  one, 2026-12-27), with `git archive` of `apps/`, into `apps/dishpatch/`: 305 files, the file modes kept. Nothing in
+  it was changed. [app-history.md](app-history.md) records the copy and what was not copied.
+- **`.github/workflows/app-ci.yml`**: the app's CI, its jobs renamed `app-*`: `app-backend`, `app-image`,
+  `app-frontend`, `app-lint`, every path moved to `apps/dishpatch/`. These four are required checks. A new job,
+  **`app-push`**, sends the images to GHCR after a merge to main (the app's repository only built them).
+- **`.github/workflows/app-observability.yml`**: the app's observability check (one order in Tempo, Loki and
+  Prometheus), after a merge that changes the app and by hand; not for pull requests.
+- **`.github/scripts/check-apps-self-contained.py`**: the app's check that nothing in its folder points outside it,
+  with the folder as an argument (the app is one level deeper here).
+- **`.gitleaksignore`**: gitleaks scans the whole history, the templates' too, and found two made-up test values of
+  the analyzer. Their fingerprints are listed, nothing else.
+- **Appended to four platform files**, each under a `Dishpatch` heading at the end: `.github/dependabot.yml` (NuGet,
+  npm, the Dockerfiles, the compose files), `.gitignore` (the .NET and test outputs, more key types), `.prettierignore`
+  (the app's generated files), and one line in `scripts/github-setup.sh` (the four required checks).
+- **`.gitattributes`**, new: LF everywhere, as in the app's repository.
+- The README: the status, phase A, the layout (`apps/dishpatch/`), this file and the questions.
+
+### How it was done, step by step
+
+**1. The app's last commit, and a look at what it has.** The app's repository is frozen; its main is the commit to
+copy:
+
+```bash
+git clone --depth 1 https://github.com/SziNo/dishpatch /tmp/dp
+git -C /tmp/dp log -1 --format='%H %cd %s'   # 592663b... 2026-12-27 "The closing run of the whole dataset (#32)"
+ls /tmp/dp/apps /tmp/dp/.github/workflows    # the services, the local stack, ci.yml and observability.yml
+```
+
+**2. The copy:** only what git tracks (no `bin/`, `obj/` or `node_modules/`), the modes kept:
+
+```bash
+mkdir -p apps/dishpatch
+git -C /tmp/dp archive HEAD apps | tar -x --strip-components=1 -C apps/dishpatch
+```
+
+**3. Is every file tracked here?** This repository has its own ignore rules (`*.key`, `build/`, `secrets/`...): one of
+them could hide an app file. Compared with the app's own list, after `git add`:
+
+```bash
+git -C /tmp/dp ls-tree -r --name-only HEAD apps | sed 's|^apps/|apps/dishpatch/|' | sort > /tmp/want.txt
+git add apps/dishpatch && git ls-files apps/dishpatch | sort > /tmp/have.txt
+comm -23 /tmp/want.txt /tmp/have.txt         # empty: 305 = 305
+git ls-files -ci --exclude-standard          # empty: the new ignore rules hide no tracked file
+```
+
+**4. The CI**, from the app's `ci.yml`: the paths moved (`apps/` → `apps/dishpatch/`, the NuGet cache key, the copy
+out of the repository with `--strip-components=1`), the jobs renamed, the checks that need files not copied left out
+(below), and `app-push` added. The app's scripts needed no change: each finds its folder from its own path
+(`$(dirname "$0")/..`).
+
+**5. gitleaks on the whole history**, locally, before the CI does it:
+
+```bash
+gitleaks git . --redact --no-banner          # 2 findings: the analyzer's test values (a fake token, a fake JWT)
+gitleaks git . --redact --no-banner -f json -r /tmp/gl.json   # their fingerprints, into .gitleaksignore
+gitleaks git . --redact --no-banner          # no leaks found
+```
+
+**6. The checks that run here before the pull request:** the self-contained check (0 references outside, and a
+planted `../../../` was caught), actionlint and zizmor on the two new workflows, shellcheck on the setup script,
+Prettier on `apps/dishpatch`, `docs` and `.github`, the Dependabot file read as YAML.
+
+**7. The pull request (`phase-a`)**, from `dishpatch-pa.zip`:
+
+| File                                           | New or changed | What                                                             |
+| ---------------------------------------------- | -------------- | ---------------------------------------------------------------- |
+| `apps/dishpatch/` (305 files)                  | new            | the application, unchanged                                       |
+| `.github/workflows/app-ci.yml`                 | new            | the four checks and the push to GHCR                             |
+| `.github/workflows/app-observability.yml`      | new            | the observability check after a merge                            |
+| `.github/scripts/check-apps-self-contained.py` | new            | the app's check, with the folder as an argument                  |
+| `.gitleaksignore`, `.gitattributes`            | new            | the two test values; LF everywhere                               |
+| `.github/dependabot.yml`                       | appended       | the app's four ecosystems                                        |
+| `.gitignore`, `.prettierignore`                | appended       | the app's rules                                                  |
+| `scripts/github-setup.sh`                      | one line       | `REQUIRED_CHECKS+=(app-backend app-image app-frontend app-lint)` |
+| `docs/app-history.md`                          | new            | where the app came from                                          |
+| `README.md`, `docs/project-*.md`               | changed        | phase A                                                          |
+
+**8. After the merge:** `app-push` runs on main and pushes the images (the run's summary lists them), and
+`./scripts/github-setup.sh` makes the four new checks required (phase B runs it, with the tfvars).
+
+### Why: the decisions
+
+| Decision                         | Chosen                                                          | Rejected, and why                                                                                                                                               |
+| -------------------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| where the app goes               | `apps/dishpatch/`                                               | `apps/` itself, as in Timeledger: the AIOps layer's `apps/analyzer` and `apps/demo` are there, and the app's `build-images.sh` builds every `apps/*/Dockerfile` |
+| how the app comes over           | `git archive` of one commit                                     | a copy of the folder (untracked builds too); a submodule (two repositories to keep in step, and the app's repository is frozen)                                 |
+| the job names                    | `app-*`                                                         | the app's names: next to `analyzer-lint` and `terraform-checks`, a bare `lint` or `image` would be ambiguous                                                    |
+| the platform files               | appended at their end, under a `Dishpatch` heading              | a separate setup script for the checks: `github-setup.sh` rewrites the whole ruleset each run, so a second script's checks would be dropped at the next run     |
+| the images                       | GHCR, tagged with the last commit that changed `apps/dishpatch` | ECR (an AWS account and a CI role for something public anyway); the merge commit's SHA (a merge of only documents would push the same code under a new tag)     |
+| the catalog and incident checks  | left out for now                                                | copied with their files: they read `docs/incidents`, `docs/runbooks` and `dataset/`, which the analyzer must not see or which come later (app-history.md)       |
+| actionlint, zizmor in `app-lint` | left out                                                        | twice: `terraform-pr.yml`'s `workflow-lint` runs both on every workflow                                                                                         |
+| the .NET SDK and Playwright      | updated by hand, not by Dependabot                              | two files must change together (`global.json` with the sdk image; the npm package with the browser image), and Dependabot opens one pull request per ecosystem  |
+| PostgreSQL in the local stack    | major updates ignored                                           | a new major on its own: the platform's database is RDS for PostgreSQL 18                                                                                        |
+
+**The phase 0 rule, made precise:** the platform's files are not rewritten or deleted here. Appending a block at the
+end of four of them is the exception, because those files are lists the project must extend (the checks, the
+ecosystems, the ignore rules), and no other file can extend them. At an upstream merge, a conflict can only come at
+the end of these files, where keeping both sides is the answer.
+
+### What the first pull request runs
+
+The four app jobs run on GitHub's runners in this pull request: the same commands as in the app's repository, so the
+first run here is the check that nothing was lost in the move. Not required yet (the ruleset learns them in phase B),
+but the pull request waits for them all the same.

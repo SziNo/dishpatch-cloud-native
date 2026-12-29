@@ -1,0 +1,4 @@
+# gitleaks (app-ci.yml, app-lint) scans the whole history, the AIOps template's commits too. These two are the
+# analyzer's test values, made up on purpose (the redaction and the webhook token tests), not real secrets.
+e305f51de4728982fee66c3e8c59faf758201d2a:apps/analyzer/internal/webhook/webhook_test.go:generic-api-key:14
+f5b5e4ebabcc3b5f5ed9ea6d3981167b70e0c9d2:apps/analyzer/internal/redact/redact_test.go:jwt:11

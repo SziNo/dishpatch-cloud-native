@@ -55,3 +55,28 @@ terraform/platform/modules/aiops/tests/rules.yaml
 
 # The analyzer's recordings downloaded by scripts/aiops-snapshot.sh: real logs of a live cluster, never committed
 recordings/
+
+# ---------- Dishpatch (apps/dishpatch): the app repository's rules that this file did not have ----------
+# .NET and the frontend's tests
+bin/
+obj/
+out/
+artifacts/
+publish/
+TestResults/
+test-results/
+playwright-report/
+*.log
+# IDEs
+.idea/
+.vs/
+.vscode/*
+!.vscode/extensions.json
+*.user
+*.suo
+# More kinds of keys and secrets
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+secrets/

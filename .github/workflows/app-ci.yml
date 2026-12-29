@@ -1,0 +1,241 @@
+# The Dishpatch application's checks (apps/dishpatch): the backend (build with the analyzers, format, the tests with
+# PostgreSQL in Testcontainers), the images (with their smoke tests, the whole local stack and the frontend in a real
+# browser), the frontend (lint, types, tests, the API types' drift, the production build) and the lint (secrets in the
+# whole history, apps/dishpatch self-contained, the SLO rules, shellcheck, the compose files, Prettier).
+#
+# Copied from the app's own repository (SziNo/dishpatch, .github/workflows/ci.yml, commit 592663b) with:
+#   - the jobs renamed app-*, so they cannot be mistaken for the platform's jobs (terraform-pr.yml, analyzer-ci.yml);
+#   - every path moved from apps/ to apps/dishpatch/ (the AIOps layer's apps/analyzer and apps/demo are in apps/);
+#   - actionlint and zizmor left out: terraform-pr.yml's workflow-lint already runs them on every workflow;
+#   - the incident catalog and service catalog checks and the scorer's test left out: docs/incidents, docs/runbooks
+#     and dataset/ are not copied in phase A (docs/project-notes.md, phase A, says why and when);
+#   - a new job, app-push: after a merge to main, the images go to GHCR (the app repository only built them).
+#
+# The job names app-backend, app-image, app-frontend and app-lint are required checks of the main ruleset
+# (scripts/github-setup.sh, REQUIRED_CHECKS): renaming one means updating that list too. app-push is skipped on pull
+# requests, so it is not one of them.
+name: app-ci
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+# No paths filter on purpose: a required check that does not run leaves a pull request waiting for ever. The slowest
+# job (app-image) takes about ten minutes.
+
+# No rights by default; each job asks only for what it needs.
+permissions: {}
+
+concurrency:
+  group: app-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  app-backend:
+    name: app-backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: apps/dishpatch
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The SDK version comes from global.json: the same file as on the developer's machine.
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: apps/dishpatch/global.json
+      # Saved by this job only; app-image and app-push restore it for their builds.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ hashFiles('apps/dishpatch/global.json', 'apps/dishpatch/**/packages.lock.json') }}
+          restore-keys: nuget-
+      # GitHub sets CI=true, so the restore is in locked mode (Directory.Build.props).
+      - name: Restore
+        run: dotnet restore Dishpatch.slnx
+      - name: Build (warnings are errors, with the analyzers)
+        run: dotnet build Dishpatch.slnx --no-restore --configuration Release
+      - name: Format
+        run: dotnet format Dishpatch.slnx --no-restore --verify-no-changes
+      # With PostgreSQL in Testcontainers; the setup SQL runs as an administrator that is not a superuser.
+      - name: Tests
+        run: dotnet test --solution Dishpatch.slnx --no-build --configuration Release
+
+  app-image:
+    name: app-image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ hashFiles('apps/dishpatch/global.json', 'apps/dishpatch/**/packages.lock.json') }}
+          restore-keys: nuget-
+      # An empty folder on a cache miss: the build then downloads what it needs.
+      - name: The NuGet folder exists
+        run: mkdir -p ~/.nuget/packages
+      # No package cache: npm ci takes seconds.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: The frontend's packages, for the browser check
+        run: npm ci --prefix apps/dishpatch/frontend
+      # Built from a copy of apps/dishpatch alone: a file that needs something outside it fails here.
+      - name: Copy apps/dishpatch out of the repository
+        run: git archive HEAD apps/dishpatch | tar -x --strip-components=1 -C "$RUNNER_TEMP"
+      - name: Build the images
+        env:
+          GIT_COMMIT: ${{ github.sha }}
+        run: |
+          "$RUNNER_TEMP/dishpatch/scripts/build-images.sh" "${GIT_COMMIT::7}" "$HOME/.nuget/packages"
+          "$RUNNER_TEMP/dishpatch/scripts/build-release.sh" 0.2.0 "$HOME/.nuget/packages"
+      - name: Smoke tests
+        env:
+          GIT_COMMIT: ${{ github.sha }}
+        run: |
+          apps/dishpatch/scripts/smoke-test.sh dishpatch-api:local dishpatch-api "${GIT_COMMIT::7}"
+          apps/dishpatch/scripts/smoke-test.sh dishpatch-payment-provider:local dishpatch-payment-provider
+          apps/dishpatch/scripts/smoke-test.sh dishpatch-kitchen-worker:local dishpatch-kitchen-worker
+          apps/dishpatch/scripts/smoke-test.sh dishpatch-dispatch-worker:local dishpatch-dispatch-worker
+      # The whole local stack with these images, one real order, and a second start.
+      - name: Compose check
+        run: apps/dishpatch/scripts/compose-check.sh
+      # The production build of the frontend under the strict CSP, in a real browser.
+      - name: Browser check
+        run: apps/dishpatch/scripts/browser-check.sh
+
+  app-frontend:
+    name: app-frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: apps/dishpatch/frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No package cache: npm ci takes seconds.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+      - name: The generated types fit the OpenAPI document
+        run: npm run types:check
+      - name: Lint
+        run: npm run lint
+      - name: Type check
+        run: npm run typecheck
+      - name: Tests
+        run: npm test
+      - name: Production build
+        run: npm run build
+
+  app-lint:
+    name: app-lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The whole history, for gitleaks.
+          fetch-depth: 0
+      # Secrets in any commit, not only the last one (the repository is public): the AIOps and EKS templates'
+      # history too, which came with the clone. Two made-up test values are in .gitleaksignore. v8.30.1.
+      - name: gitleaks
+        run: >-
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro"
+          ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git /repo --redact --no-banner
+      # The app was made to be taken over alone: nothing in apps/dishpatch may point outside it.
+      - name: apps/dishpatch is self-contained
+        run: python3 -I .github/scripts/check-apps-self-contained.py apps/dishpatch
+      # The SLO rules are generated by Sloth from apps/dishpatch/catalog/slos.yaml: the file must be what it writes.
+      - name: The SLO rules
+        run: apps/dishpatch/scripts/slo-rules.sh --check
+      - name: shellcheck
+        run: shellcheck apps/dishpatch/scripts/*.sh
+      # Only the syntax: no image is downloaded. The second file has its own workflow, app-observability.yml.
+      - name: The compose files
+        run: |
+          docker compose --file apps/dishpatch/compose.yaml config --quiet
+          docker compose --file apps/dishpatch/compose.yaml --file apps/dishpatch/compose.observability.yaml config --quiet
+      # The app and this project's documents. The template's own files keep the template's style.
+      - name: Prettier (Markdown, YAML, JSON)
+        run: npx --yes prettier@3.10.3 --check apps/dishpatch docs .github
+
+  # ---------- After a merge to main: the images to GHCR ----------
+  # ghcr.io/<owner>/<repo>/<service>:<sha>        api, payment-provider, kitchen-worker, dispatch-worker, loadgen
+  # ghcr.io/<owner>/<repo>/api:<sha>-0.2.0        the release that is bad on purpose (apps/dishpatch/releases)
+  # <sha> is the last commit that changed apps/dishpatch, so a merge that only changes documents pushes nothing new,
+  # and the tag of an image says which code is in it. Phase D's manifests use these tags.
+  app-push:
+    name: app-push
+    needs: [app-backend, app-image, app-frontend, app-lint]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write # push to GHCR with GITHUB_TOKEN
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The history, to find the last commit that changed apps/dishpatch.
+          fetch-depth: 0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ hashFiles('apps/dishpatch/global.json', 'apps/dishpatch/**/packages.lock.json') }}
+          restore-keys: nuget-
+      - name: The NuGet folder exists
+        run: mkdir -p ~/.nuget/packages
+      - name: Build and push (once per change of apps/dishpatch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          sha=$(git log -1 --format=%H -- apps/dishpatch)
+          registry="ghcr.io/${REPOSITORY,,}"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+          # The release image is pushed last: if it exists, every image of this commit does.
+          if docker manifest inspect "$registry/api:$sha-0.2.0" > /dev/null 2>&1; then
+            echo "Images for $sha already exist: nothing to push"
+            exit 0
+          fi
+          git archive "$sha" apps/dishpatch | tar -x --strip-components=1 -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/dishpatch/scripts/build-images.sh" "${sha::7}" "$HOME/.nuget/packages"
+          "$RUNNER_TEMP/dishpatch/scripts/build-release.sh" 0.2.0 "$HOME/.nuget/packages"
+          # The labels link each package to this repository: from a public repository it is then public, and the
+          # cluster pulls it with no login (one FROM line: the image's layers are not built again).
+          push() {
+            printf 'FROM %s\n' "$1" | docker buildx build --platform linux/amd64 --load \
+              --label "org.opencontainers.image.source=https://github.com/$REPOSITORY" \
+              --label "org.opencontainers.image.revision=$sha" --tag "$2" -
+            docker push --quiet "$2"
+            echo "- \`$2\`" >> "$GITHUB_STEP_SUMMARY"
+          }
+          echo "### Pushed for \`${sha::7}\`" >> "$GITHUB_STEP_SUMMARY"
+          for service in api payment-provider kitchen-worker dispatch-worker loadgen; do
+            push "dishpatch-$service:local" "$registry/$service:$sha"
+          done
+          push dishpatch-api:0.2.0 "$registry/api:$sha-0.2.0"

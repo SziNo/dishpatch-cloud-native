@@ -1,2 +1,12 @@
 # Helm templates are Go templates, not plain YAML: formatting turns {{ ... }} into { { ... } } and breaks them
 **/charts/*/templates/
+
+# ---------- Dishpatch (apps/dishpatch), copied from the app repository's .prettierignore ----------
+# Written by NuGet.
+apps/dishpatch/**/packages.lock.json
+# Written by Sloth.
+apps/dishpatch/alerts/slo-rules.yaml
+# Made by a test, which also compares it byte for byte.
+apps/dishpatch/keycloak/dishpatch-realm.json
+apps/dishpatch/api/openapi.json
+apps/dishpatch/frontend/src/api/schema.d.ts
