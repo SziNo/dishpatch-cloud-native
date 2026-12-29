@@ -308,6 +308,9 @@ jobs:
           SHA: ${{ needs.app-push.outputs.sha }}
         run: |
           for file in k8s/apps/dishpatch/kustomization.yaml k8s/jobs/*/kustomization.yaml; do
+            # Only the files that name an image of the app: link-demo-users runs postgres and has no images list
+            # (yq would add an empty one, and grep below would fail on it).
+            grep -q "newName: ghcr.io/szino/dishpatch-cloud-native/" "$file" || continue
             yq -i '(.images[] | select(.newName | test("^ghcr.io/szino/dishpatch-cloud-native/"))).newTag = strenv(SHA)' "$file"
             grep -n "newTag:" "$file"
           done

@@ -783,6 +783,11 @@ The bot's first run: this documentation pull request. Its merge runs `app-push` 
 flaky payment test's commit, so it opens `deploy: dishpatch <short>` and turns on auto-merge. A real test of the
 bot, without AWS.
 
+It found a bug at once: the bot's token and the checkout worked, but "Write the new tag" failed. The loop also goes
+through `k8s/jobs/link-demo-users/kustomization.yaml`, which has no `images:` (that Job runs postgres): yq added an
+empty `images: []` to it, and the `grep -n "newTag:"` after it found nothing and returned 1, which stops the step.
+The loop now skips files that name no image of the app. Reproduced and checked with yq v4.47.1, the runner's yq.
+
 ### Why: the decisions
 
 | Decision                     | Chosen                                               | Rejected, and why                                                                                                                                |
