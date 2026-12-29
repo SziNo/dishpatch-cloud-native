@@ -28,6 +28,47 @@ output "cache_host" {
   value       = aws_elasticache_replication_group.cache.primary_endpoint_address
 }
 
+# ---------- The frontend and sign-in (C3): what the deploy workflow and the user script need ----------
+output "frontend_url" {
+  description = "The app's address: CloudFront's own domain."
+  value       = local.frontend_url
+}
+
+output "frontend_bucket_name" {
+  description = "The bucket the deploy uploads the built frontend to."
+  value       = aws_s3_bucket.frontend.bucket
+}
+
+output "cloudfront_distribution_id" {
+  description = "The distribution: the deploy invalidates index.html here after an upload."
+  value       = aws_cloudfront_distribution.frontend.id
+}
+
+output "cognito_user_pool_id" {
+  description = "The user pool: the demo users are created here (phase D), aws cognito-idp admin-create-user --user-pool-id <this>."
+  value       = aws_cognito_user_pool.this.id
+}
+
+output "cognito_issuer" {
+  description = "The tokens' issuer (DISHPATCH_AUTH_ISSUER)."
+  value       = local.cognito_issuer
+}
+
+output "cognito_sign_in_domain" {
+  description = "The hosted sign-in pages and the token endpoint."
+  value       = local.cognito_domain_url
+}
+
+output "content_security_policy" {
+  description = "The CSP CloudFront sends, made from apps/dishpatch/frontend/vite.config.ts: compare with the browser."
+  value       = local.content_security_policy
+}
+
+output "github_frontend_role_arn" {
+  description = "GitHub Actions assumes this role to upload the frontend (phase D)."
+  value       = aws_iam_role.github_frontend.arn
+}
+
 # ---------- The secrets: their names (the ExternalSecrets in phase D use them) ----------
 output "secret_names" {
   description = "The secrets: aws secretsmanager get-secret-value --secret-id <name> shows a value (only for checking)."
@@ -35,6 +76,7 @@ output "secret_names" {
     {
       db_admin = aws_secretsmanager_secret.db_admin.name
       cache    = aws_secretsmanager_secret.cache.name
+      load     = aws_secretsmanager_secret.load.name
       config   = aws_secretsmanager_secret.config.name
     },
     { for role, secret in aws_secretsmanager_secret.db_role : "db_${role}" => secret.name },

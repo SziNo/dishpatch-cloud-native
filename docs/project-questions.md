@@ -221,3 +221,49 @@ Terraform gives it is saved in the state. So the token is a normal `random_passw
 bucket, and the decision is written down instead of hidden.
 
 </details>
+
+## Phase C3: sign-in, the frontend, the way in
+
+**C3.1** Timeledger needed Cognito Essentials and a Lambda trigger. Why is Lite enough here?
+
+<details><summary>Answer</summary>
+
+Timeledger's API needed a tenant id in the access token, and only a trigger with event version 2 (Essentials) can
+write the access token. Dishpatch's API reads `sub`, `client_id` and `cognito:groups`, and a Cognito access token has
+all three by default. With nothing to add, no trigger is needed, and Lite has the classic hosted pages the app needs.
+
+</details>
+
+**C3.2** Why are CloudFront's access logs off?
+
+<details><summary>Answer</summary>
+
+Because the live connection (`/api/hubs/live`, a WebSocket) carries the user's access token in the query string, and
+CloudFront's standard logs keep the query string. Logs on would mean a file of valid tokens in a bucket. The app's
+list for the platform says it plainly: the access logs must not store that query. The Gateway's and the services' own
+logs still record every request, without the query.
+
+</details>
+
+**C3.3** The CSP is read from `vite.config.ts` with a regular expression. What stops a change of that file from
+silently weakening the policy?
+
+<details><summary>Answer</summary>
+
+Two preconditions on the response headers policy. The first wants exactly eight directives: if the file's form
+changes and the expression finds fewer, the plan stops. The second wants the local Keycloak's address in the file and
+no `localhost` left in the result: if the local identity provider moved, `connect-src` would not get Cognito, so the
+plan stops. A failed check is a red plan, not a weaker policy in production.
+
+</details>
+
+**C3.4** Why does the Gateway become internal in this phase, and what still reaches it?
+
+<details><summary>Answer</summary>
+
+With an internet-facing NLB anybody could call the Gateway directly and skip CloudFront, with its HTTPS and its
+security headers. Internal, it has no public address at all. CloudFront reaches it through the VPC origin, from
+inside the VPC; the pods (the smoke test, the AIOps scenarios, the load generator through CloudFront) are inside the
+VPC anyway. It also saves the three public IPv4 addresses.
+
+</details>

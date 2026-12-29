@@ -493,3 +493,80 @@ table and the code have the same shape.
 - a message sent while a worker stops arrives without a delay (the app's "to check");
 - the depth metrics of all six queues, the dead letters at 0;
 - that no service can use a queue that is not its own (an `AccessDenied` from a deliberately wrong call).
+
+---
+
+## Phase C3: sign-in, the frontend, the way in
+
+### What was done
+
+In `terraform/app`, the last part of phase C:
+
+- **`identity.tf`**: a Cognito user pool (Lite tier), the groups `staff` and `admin`, the hosted sign-in pages on a
+  Cognito domain, and the frontend's public app client (authorization code with PKCE, `openid profile`, callback
+  `<address>/signed-in`, sign-out back to `<address>/`, 5-minute access tokens). User names, not e-mail addresses: the
+  demo users (`customer-1`, `staff-bistro`, `admin`, ...) are the local Keycloak's; a script creates them in phase D.
+- **`frontend.tf`**: a private S3 bucket (OAC: only this distribution may read it), CloudFront with the SPA routing
+  function, and the security headers. **The CSP is read from `apps/dishpatch/frontend/vite.config.ts`**, the same
+  policy the browser check runs under; only `connect-src`'s local Keycloak becomes Cognito's two origins. No access
+  logs (below).
+- **`api.tf`**: `/api/*` goes to the platform's Gateway through a CloudFront VPC origin, so the Gateway's NLB can be
+  internal, with no public address at all (taken over from Timeledger, where it was tried live).
+- **`iam.tf`**: the GitHub Actions role for the frontend upload (S3 sync and a CloudFront invalidation, nothing else),
+  trusted only for this repository's `production` environment. The workflow itself comes in phase D.
+- **`secrets.tf`**: `dishpatch/config` got the sign-in settings (`DISHPATCH_AUTH_*`) and the load generator's
+  address; a new secret, `dishpatch/load`, holds the demo users' generated password.
+
+**A local change that goes with it** (git-ignored, not in this pull request): the platform's Gateway becomes internal.
+
+```bash
+sed -i 's|scheme = "internet-facing"|scheme = "internal"|' terraform/platform/terraform.tfvars
+grep -n 'scheme' terraform/platform/terraform.tfvars
+```
+
+### What differs from Timeledger's sign-in and frontend, and why
+
+| Here                                            | Timeledger                                 | Why                                                                                                                                    |
+| ----------------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Cognito **Lite**, no trigger                    | Essentials, with a Lambda trigger          | the API reads only `sub`, `client_id` and `cognito:groups`, all in a Cognito access token by default; Timeledger needed a tenant claim |
+| classic hosted UI (`managed_login_version = 1`) | managed login (version 2), with a branding | available on Lite; a plain HTML form the load generator can fill in like a person                                                      |
+| user names                                      | e-mail addresses                           | the demo users and the load generator's customers have user names; nobody needs an e-mail here                                         |
+| no `config.json` in the bucket                  | `config.json` written by Terraform         | the app asks `GET /api/config` who the identity provider is: the API's settings are the one source                                     |
+| CSP from `vite.config.ts`                       | CSP from `security-headers.json`           | the app's own file, in both cases: the place the browser check reads it from                                                           |
+| a password secret for the demo users            | none                                       | the load generator signs in for real (`DISHPATCH_LOAD_PASSWORD`, "on the platform it comes from a secret")                             |
+
+### Why: the decisions
+
+| Decision         | Chosen                                                   | Rejected, and why                                                                                                                                      |
+| ---------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| access logs      | off                                                      | on: the live connection sends its access token in the query string (`/api/hubs/live?access_token=`), and CloudFront's standard logs keep query strings |
+| the WebSocket    | the same `/api/*` behavior                               | a behavior of its own: AllViewer already passes the upgrade and the query; the server pings every 15 seconds, under every idle timeout on the way      |
+| the Gateway      | internal NLB behind a VPC origin                         | internet-facing (the AIOps live test's): anybody could skip CloudFront and its headers; it also costs three public IPv4 addresses                      |
+| the CSP's source | read from `vite.config.ts`, checked by two preconditions | a copy in Terraform: the two would drift; with the preconditions a changed form of the file stops the plan instead of serving a weaker policy          |
+| the demo users   | created by a script in phase D                           | `aws_cognito_user` in Terraform: a user's password would then be in the state                                                                          |
+
+### The cost of phase C, before anything is built (my numbers, eu-west-1, to check on the pricing pages)
+
+| Part                                                 | USD per hour, about |
+| ---------------------------------------------------- | ------------------: |
+| RDS `db.t4g.small` + 20 GB gp3                       |               0.039 |
+| ElastiCache `cache.t4g.micro`                        |               0.018 |
+| Secrets Manager: 9 secrets (0.40 USD a month each)   |               0.005 |
+| SQS, Cognito Lite, CloudFront, S3, VPC origin        |     under 0.01 [^c] |
+| the Gateway's three public IPv4 addresses, no longer |              -0.015 |
+| **phase C adds, while it runs**                      |      **about 0.05** |
+
+[^c]:
+    Requests only: the free tiers cover a lab's traffic (SQS's first million requests a month, Cognito Lite's
+    first 10,000 monthly active users, CloudFront's first terabyte). The VPC origin itself costs nothing.
+
+With phase B's 0.404, the whole thing runs at about 0.45 USD an hour, before the GitOps node of phase D.
+
+### To check live (phase F)
+
+- a real sign-in on the hosted page, and the token's claims (`client_id`, `cognito:groups`);
+- the sign-out, which wants `client_id` and `logout_uri` (the app's "to check");
+- the load generator filling in the hosted form;
+- `'self'` covering `wss:` for the live connection in Firefox and Safari, not only Chromium (the app's "to check");
+- `DISHPATCH_TRUSTED_PROXIES` (the VPC) and the client's real address in the logs;
+- the AIOps scenarios and the smoke test with an internal Gateway (they reach it from inside the cluster).
