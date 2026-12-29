@@ -779,6 +779,17 @@ rm /mnt/c/Users/gembird/Downloads/szino-dp-deploy-bot.*.private-key.pem
 `actionlint` and `zizmor` (offline) on both workflows: no findings. `shellcheck -x` on the three scripts.
 `kustomize build` + `kubeconform` on both one-off folders. The copy check passes.
 
+CI's `workflow-lint` still failed on the first push: its zizmor (newer, online) flags `secrets-outside-env` on the
+deploy bot's key, which my local zizmor shows only with `--persona auditor`. The key stays a repository secret, as
+`terraform-pr.yml`'s secrets do, with the same inline `zizmor: ignore` and the reason next to it: `app-bump` runs only
+after a push to main, and the key can do no more than the App may. Lesson: run zizmor locally with
+`--persona auditor` too.
+
+The real failure was `app-lint`'s shellcheck: three `A && B || C` lines in my scripts (SC2015, only "info", but
+shellcheck fails on any finding). They are plain `if`s now. My local shellcheck (0.11.0) stays quiet on them, the
+runner's older one (0.9.0, Ubuntu 24.04) does not: the same tool, two versions, two answers. Writing plain `if`s
+satisfies both.
+
 ### To check live
 
 - the bot's first pull request: the checks, auto-merge, Argo CD's sync of the new tag;

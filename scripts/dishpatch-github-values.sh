@@ -21,10 +21,13 @@ REPO=$(gh_repo)
 if [ "${1:-}" = "--delete" ]; then
   log "Deleting the frontend deploy's values from '$ENVIRONMENT'"
   for secret in AWS_ROLE_FRONTEND_ARN FRONTEND_BUCKET; do
-    gh secret delete "$secret" --env "$ENVIRONMENT" --repo "$REPO" 2> /dev/null && info "deleted $secret" || true
+    if gh secret delete "$secret" --env "$ENVIRONMENT" --repo "$REPO" 2> /dev/null; then
+      info "deleted $secret"
+    fi
   done
-  gh variable delete CLOUDFRONT_DISTRIBUTION_ID --env "$ENVIRONMENT" --repo "$REPO" 2> /dev/null \
-    && info "deleted CLOUDFRONT_DISTRIBUTION_ID" || true
+  if gh variable delete CLOUDFRONT_DISTRIBUTION_ID --env "$ENVIRONMENT" --repo "$REPO" 2> /dev/null; then
+    info "deleted CLOUDFRONT_DISTRIBUTION_ID"
+  fi
   exit 0
 fi
 

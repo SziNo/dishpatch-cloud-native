@@ -33,7 +33,9 @@ log "1. The demo users in Cognito (user pool $pool_id)"
 # The password: read here, given to Cognito, never printed or written to a file.
 password=$(aws secretsmanager get-secret-value --region "$region" --secret-id "$project/load" \
   --query SecretString --output text | jq -r .DISHPATCH_LOAD_PASSWORD)
-[ -n "$password" ] && [ "$password" != "null" ] || fail "no DISHPATCH_LOAD_PASSWORD in the secret $project/load"
+if [ -z "$password" ] || [ "$password" = "null" ]; then
+  fail "no DISHPATCH_LOAD_PASSWORD in the secret $project/load"
+fi
 
 sql=""
 while IFS=$'\t' read -r user keycloak_sub group; do

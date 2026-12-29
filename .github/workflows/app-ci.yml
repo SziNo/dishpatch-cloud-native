@@ -284,7 +284,9 @@ jobs:
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.DEPLOY_BOT_CLIENT_ID }}
-          private-key: ${{ secrets.DEPLOY_BOT_PRIVATE_KEY }}
+          # A repository secret, not an environment secret, like terraform-pr.yml's: the job runs only after a push to
+          # main (needs: app-push), and the key can do only what the App may (contents and pull requests).
+          private-key: ${{ secrets.DEPLOY_BOT_PRIVATE_KEY }} # zizmor: ignore[secrets-outside-env]
           repositories: ${{ github.event.repository.name }}
           permission-contents: write # a branch and a commit
           permission-pull-requests: write # the pull request and its auto-merge
