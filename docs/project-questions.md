@@ -95,3 +95,47 @@ the recordings lives. The runbooks may be read by the analyzer; they come in pha
 that read these files come with them.
 
 </details>
+
+## Phase B: the settings
+
+**B.1** The `sed` replaced `aiops-platform-template` before `aiops-platform`. What would the other order have done?
+
+<details><summary>Answer</summary>
+
+The shorter pattern is part of the longer one. Replaced first, it would turn `aiops-platform-template` into
+`dishpatch-template`, and the second replacement would find nothing: the GitOps repository URL and the OIDC subject
+would point to a repository that does not exist. The longer, more specific pattern goes first.
+
+</details>
+
+**B.2** The analyzer image could have been the AIOps template's (it is public). Why build one in this repository?
+
+<details><summary>Answer</summary>
+
+So the image is always the code of this repository. A fix of the analyzer is made in the template and arrives here
+with an upstream merge; this repository's `analyzer-image` workflow then builds it, and the tfvars point to that
+build. With the template's image, the cluster could run code this repository does not have yet, or no longer has.
+
+</details>
+
+**B.3** The image check gave 403 for the app's five images, then 200 a few minutes later. What does a 403 from GHCR
+mean, and what was the cause here?
+
+<details><summary>Answer</summary>
+
+GHCR answers 403 to an anonymous request both for a package that does not exist and for one that is private, so the
+answer alone cannot tell them apart. Here the images did not exist yet: `app-push` waits for the four checks of the
+same run, and the check ran before they finished. Once the run was green, the same check answered 200: the packages
+are public (linked to a public repository by their `org.opencontainers.image.source` label).
+
+</details>
+
+**B.4** Why is `enable_gitops` still `false`?
+
+<details><summary>Answer</summary>
+
+Argo CD deploys what is under `k8s/apps` in this repository, and that folder comes in phase D with the app's
+manifests. Turned on before that, it would run on its own Karpenter node with nothing to deploy. It is turned on in
+the phase that gives it something to do, and its node then goes into the cost.
+
+</details>

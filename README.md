@@ -6,7 +6,8 @@ several .NET services talking over HTTP, queues, a cache and live connections, o
 be switched on from configuration, and a catalog of incidents with their known causes. Here it is **watched, loaded,
 broken and repaired** on a real cluster, and the platform's analyzer is measured and tuned on it.
 
-> **Status:** phase A, the application in `apps/dishpatch/` with its CI. Nothing is built on AWS yet.
+> **Status:** phase B, the settings and the cost estimate (0.40 USD an hour before phase C). Nothing is built on AWS
+> yet.
 
 ## Built on
 
@@ -31,7 +32,7 @@ comes back with the merge.
 | ----- | --------------------------------------------------------------------------------------------------------------- | ------ |
 | 0     | the repository (the upstream link), this README, the project's docs, the plan                                   | done   |
 | A     | the application in `apps/dishpatch/` (from dishpatch `592663b`), its CI, images on GHCR, the required checks    | done   |
-| B     | the settings (tfvars, repository), what differs from the earlier projects, the cost before anything is built    |        |
+| B     | the settings (tfvars, repository), what differs from the earlier projects, the cost before anything is built    | done   |
 | C1    | the database: RDS for PostgreSQL 18 (TLS), its roles and secrets (Secrets Manager, External Secrets)            |        |
 | C2    | the queues (SQS with dead letters), the cache (Valkey), one Pod Identity role per service                       |        |
 | C3    | sign-in (Cognito), the frontend's delivery (S3, CloudFront, the VPC origin to the Gateway)                      |        |
