@@ -23,7 +23,7 @@ data "aws_iam_policy_document" "external_secrets" {
     sid     = "ReadTheAppSecrets"
     actions = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"] # read only
     resources = concat(
-      [aws_secretsmanager_secret.db_admin.arn, aws_secretsmanager_secret.config.arn],
+      [aws_secretsmanager_secret.db_admin.arn, aws_secretsmanager_secret.config.arn, aws_secretsmanager_secret.cache.arn],
       [for secret in aws_secretsmanager_secret.db_role : secret.arn],
     )
   }

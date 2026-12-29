@@ -186,3 +186,38 @@ steps: raise `db_password_version` and apply, run the setup Job (it sets the new
 restart the deployments.
 
 </details>
+
+## Phase C2: the queues, the cache, a role per service
+
+**C2.1** Why does each queue's dead-letter URL go into the services' settings, when no service ever reads a dead
+letter?
+
+<details><summary>Answer</summary>
+
+Because the services measure the depth of the dead-letter queues, and publish it as `dishpatch_queue_messages`. One
+of the app's SLIs is "nothing is lost": the dead letters stay at 0. Without the `_DLQ_URL` settings the app does not
+measure them, and that SLI, with its alert, would have no data at all.
+
+</details>
+
+**C2.2** The kitchen-worker's role may send to `dispatch` and `status`, but not to `kitchen`. What does that protect
+against?
+
+<details><summary>Answer</summary>
+
+A bug or a compromised worker that sends messages it should not: for example orders back into the kitchen queue in a
+loop. With least privilege the attempt fails with `AccessDenied`, visible in the logs, instead of quietly filling a
+queue. Each role is exactly the app's own list of who reads and who writes what.
+
+</details>
+
+**C2.3** The database's passwords are ephemeral, the cache's auth token is not. Why the difference?
+
+<details><summary>Answer</summary>
+
+The database takes its master password through a write-only argument (`password_wo`), so Terraform can send it
+without storing it. The ElastiCache replication group has no write-only argument for its auth token: whatever
+Terraform gives it is saved in the state. So the token is a normal `random_password`, kept in the encrypted state
+bucket, and the decision is written down instead of hidden.
+
+</details>

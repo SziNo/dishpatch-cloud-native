@@ -82,6 +82,32 @@ variable "db_password_version" {
   }
 }
 
+# ---------- The cache (ElastiCache for Valkey), C2 ----------
+variable "cache_node_type" {
+  description = "ElastiCache node type, e.g. cache.t4g.micro (0.5 GiB: the menus and the live updates are small)."
+  type        = string
+}
+
+variable "cache_engine_version" {
+  description = "Valkey version ElastiCache runs, e.g. \"8.1\" (aws elasticache describe-cache-engine-versions --engine valkey)."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9]+\\.[0-9]+$", var.cache_engine_version)) # major.minor, as ElastiCache names them
+    error_message = "cache_engine_version must be major.minor, e.g. \"8.1\"."
+  }
+}
+
+variable "cache_password_version" {
+  description = "Version of Valkey's auth token: raise it by one to generate a new one."
+  type        = number
+
+  validation {
+    condition     = var.cache_password_version >= 1 && floor(var.cache_password_version) == var.cache_password_version
+    error_message = "cache_password_version must be a whole number, 1 or more."
+  }
+}
+
 # ---------- External Secrets ----------
 variable "external_secrets_chart_version" {
   description = "Version of the external-secrets Helm chart (charts.external-secrets.io), e.g. 3.0.0."
