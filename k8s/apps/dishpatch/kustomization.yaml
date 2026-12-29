@@ -13,8 +13,7 @@
 #   -3  setup (a Sync hook): the five roles and the schemas, as the RDS master user
 #   -2  migrate (a Sync hook): EF Core's migrations, as the owner role
 #   -1  seed-demo (a Sync hook): restaurants, menus, couriers, the demo users' rows
-#    0  everything else: the four services, the api's Service and route, the PodDisruptionBudgets, the CronJob, and
-#       the observability: the PodMonitor, the alert and SLO rules, the dashboard
+#    0  everything else: the four services, the api's Service and route, the PodDisruptionBudgets, the CronJob
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 # On every object, for kubectl get -l. Not on the selectors: a Deployment's selector cannot be changed later.
@@ -33,10 +32,6 @@ resources:
   - kitchen-worker.yaml
   - dispatch-worker.yaml
   - sales-report-cronjob.yaml
-  - podmonitor.yaml # Prometheus scrapes the four services' /metrics on the management port (phase D2)
-  - prometheusrule-app.yaml # the app's own alerts, a copy of apps/dishpatch/alerts/rules.yaml (D2)
-  - prometheusrule-slo.yaml # the SLOs' recording rules, a copy of Sloth's apps/dishpatch/alerts/slo-rules.yaml (D2)
-  - prometheusrule-platform.yaml # what only the platform sees: an evicted pod (D2)
 configMapGenerator:
   # The RDS certificate authorities of eu-west-1 (public certificates, no secret): every process checks the
   # database's certificate against them (DISHPATCH_DB_TLS_CA_FILE, PGSSLROOTCERT: VerifyFull / verify-full).
@@ -60,16 +55,6 @@ configMapGenerator:
     options:
       annotations:
         argocd.argoproj.io/sync-wave: "-4"
-  # The app's Grafana dashboard, from the JSON file (edit it in Grafana, export, save it in dashboards/). The
-  # platform's Grafana loads every ConfigMap labelled grafana_dashboard=1, in any namespace (its sidecar), so the
-  # dashboard ships with the app. A fixed name: no pod mounts it.
-  - name: dishpatch-dashboard
-    files:
-      - dashboards/dishpatch.json
-    options:
-      disableNameSuffixHash: true
-      labels:
-        grafana_dashboard: "1"
 # The app's images, on GHCR (an ECR address would start with the account id, and this repository is public).
 # newTag: the last commit that changed apps/dishpatch (app-ci's app-push pushes that tag after a merge); the deploy
 # bot writes it here (app-ci's bump job, phase D3). migrate, seed-demo and the sales report run the api image.

@@ -22,7 +22,6 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: payment-provider
-        aiops.platform/tracing: sdk # it traces itself (the OpenTelemetry SDK): Beyla leaves it alone (phase E)
     spec:
       serviceAccountName: payment-provider
       automountServiceAccountToken: false # the app never talks to the Kubernetes API
@@ -66,21 +65,6 @@ spec:
             - name: management
               containerPort: 8081 # /healthz, /readyz, /metrics: the kubelet and Prometheus, never a Service
           env:
-            # Traces to the AIOps layer's Tempo (phase E): OTLP over gRPC, the .NET exporter's default. The namespace and
-            # the pod as resource attributes: the analyzer finds an alert's traces by the namespace (Beyla adds them for
-            # the apps it traces; the SDK does not know them).
-            - name: OTEL_EXPORTER_OTLP_ENDPOINT
-              value: http://tempo.aiops.svc.cluster.local:4317
-            - name: POD_NAME
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.name
-            - name: OTEL_RESOURCE_ATTRIBUTES
-              value: k8s.namespace.name=dishpatch,k8s.pod.name=$(POD_NAME)
-            # The faults' own log lines are the truth of the recordings: the analyzer must not read them (the app's list),
-            # so they are not written at all. A filter of .NET's logging, by the logger's name (phase E).
-            - name: Logging__LogLevel__Dishpatch.Shared.Faults
-              value: None
             # The faults (failures on purpose, for the recordings): the switch on, the file from a ConfigMap that is NOT in
             # git (scripts/dishpatch-prepare.sh makes it, the scenarios change it): its changes must stay out of Argo CD's
             # history, which the analyzer reads as "what changed" (the app's list: "what the AI must not see").
