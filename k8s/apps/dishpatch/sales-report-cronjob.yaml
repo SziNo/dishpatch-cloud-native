@@ -1,0 +1,68 @@
+# The sales report for the accounting: once a night it reads what was sold in the last 30 days, as dishpatch_report
+# (read only, only the columns it needs: no addresses, no customers). No port, no metrics.
+# In the app's incident catalog it is also the noisy neighbour: run by day with 28 to 40 readers it slows the
+# database for everyone. That run is a scenario's (phase G), with its own settings; this is the quiet nightly one.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sales-report
+spec:
+  schedule: "30 2 * * *" # 02:30 in the cluster's time zone (UTC): a quiet hour
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid # never two at once
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800 # 30 minutes at most
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: sales-report
+        spec:
+          serviceAccountName: jobs
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          nodeSelector:
+            node-role: apps
+          securityContext:
+            runAsNonRoot: true # (restricted)
+            runAsUser: 1654
+            runAsGroup: 1654
+            seccompProfile:
+              type: RuntimeDefault # (restricted)
+          containers:
+            - name: sales-report
+              image: api # the api image's "sales-report" command
+              args: ["sales-report"]
+              envFrom:
+                - secretRef:
+                    name: sales-report # the database and the report role: externalsecrets.yaml
+              env:
+                - name: DISHPATCH_REPORT_READERS # queries and connections at the same time: the app's default
+                  value: "2"
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false # (restricted)
+                capabilities:
+                  drop: ["ALL"] # (restricted)
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+                - name: rds-ca
+                  mountPath: /etc/dishpatch/rds-ca
+                  readOnly: true
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+            - name: rds-ca
+              configMap:
+                name: rds-ca

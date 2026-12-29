@@ -1,0 +1,149 @@
+# The couriers: take ready orders from the dispatch queue and deliver them.
+# The namespace enforces the "restricted" pod security standard: every field it asks for is marked (restricted).
+# The numbers come from the app's own list (docs/before-the-platform.md in its repository, "Pods").
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dispatch-worker
+  labels:
+    app.kubernetes.io/name: dispatch-worker
+spec:
+  replicas: 2 # two copies or more of each service (the app's rule); no HPA: a fixed size keeps the incidents comparable
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dispatch-worker
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0 # a new pod first, then an old one goes
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: dispatch-worker
+    spec:
+      serviceAccountName: dispatch-worker
+      automountServiceAccountToken: false # the app never talks to the Kubernetes API
+      nodeSelector:
+        node-role: apps # the Karpenter nodes: the two system nodes are full (the platform's rule)
+      topologySpreadConstraints:
+        # Over the nodes: a lost (spot) node takes at most one copy. minDomains 2: with one apps node the second copy
+        # waits and Karpenter starts a second node, instead of both stacking on the first.
+        - maxSkew: 1
+          minDomains: 2
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: dispatch-worker
+          matchLabelKeys:
+            - pod-template-hash # during a rollout, only the pods of the same version count
+        - maxSkew: 1 # over the zones when possible: a preference, not a rule
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: dispatch-worker
+          matchLabelKeys:
+            - pod-template-hash
+      # preStop 5 s, then SIGTERM: the app finishes what is in flight within 25 s (DISHPATCH_SHUTDOWN_TIMEOUT_SECONDS).
+      # 5 + 25 = 30, so 35: a margin before the SIGKILL (the app's rule: more than 25 s and the sleep together).
+      terminationGracePeriodSeconds: 35
+      securityContext:
+        runAsNonRoot: true # (restricted) the image's user is 1654 ("app" of the .NET base image)
+        runAsUser: 1654
+        runAsGroup: 1654
+        seccompProfile:
+          type: RuntimeDefault # (restricted)
+      containers:
+        - name: dispatch-worker
+          image: dispatch-worker # a name only: kustomization.yaml (images) puts the GHCR address and the tag here
+          ports:
+            - name: management
+              containerPort: 8081 # /healthz, /readyz, /metrics: the kubelet and Prometheus, never a Service
+          # The settings and its own password: externalsecrets.yaml, "dispatch-worker".
+          envFrom:
+            - secretRef:
+                name: dispatch-worker
+          env:
+            - name: DISHPATCH_SIMULATION_SPEED # real time, as the kitchen
+              value: "1"
+            # The faults (failures on purpose, for the recordings): the switch on, the file from a ConfigMap that is NOT in
+            # git (scripts/dishpatch-prepare.sh makes it, the scenarios change it): its changes must stay out of Argo CD's
+            # history, which the analyzer reads as "what changed" (the app's list: "what the AI must not see").
+            - name: DISHPATCH_FAULTS_ENABLED
+              value: "true"
+            - name: DISHPATCH_FAULTS_FILE
+              value: /etc/dishpatch/faults/faults.json
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits: # memory only: 53 MiB after the start (the app's measurement): room for the load. No CPU limit: it would only slow the start.
+              memory: 256Mi
+            # No ephemeral-storage limit: the kubelet counts the logs too (the app's incident "evicted for its logs").
+          # Started = /healthz answers. 2 s x 15 = 30 s: the app asks for 20 s or more (9 s at a quarter of a CPU).
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: management
+            periodSeconds: 2
+            timeoutSeconds: 3
+            failureThreshold: 15
+          # Alive = the process answers. /healthz touches no dependency: an outage does not restart every pod at once.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: management
+            periodSeconds: 10
+            timeoutSeconds: 3 # the app's rule: 3 s or more
+            failureThreshold: 3
+          # Ready = can do its work (its dependencies answer). Not ready -> no traffic, no restart.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: management
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5 # Envoy and the endpoints forget the pod first
+          securityContext:
+            allowPrivilegeEscalation: false # (restricted)
+            capabilities:
+              drop: ["ALL"] # (restricted)
+            readOnlyRootFilesystem: true # the image is built for it: writable /tmp only
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: faults # a folder, not subPath: a subPath mount never sees a changed ConfigMap
+              mountPath: /etc/dishpatch/faults
+              readOnly: true
+            - name: rds-ca
+              mountPath: /etc/dishpatch/rds-ca # the folder of DISHPATCH_DB_TLS_CA_FILE
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: faults
+          configMap:
+            name: faults
+            optional: true # the pods start without it: no fault file means no fault
+        - name: rds-ca
+          configMap:
+            name: rds-ca
+---
+# A voluntary eviction (a Karpenter consolidation, a node drain) takes one copy at a time: one stays.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: dispatch-worker
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dispatch-worker

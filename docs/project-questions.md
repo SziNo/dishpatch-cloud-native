@@ -267,3 +267,37 @@ inside the VPC; the pods (the smoke test, the AIOps scenarios, the load generato
 VPC anyway. It also saves the three public IPv4 addresses.
 
 </details>
+
+## Phase D1: the app's manifests
+
+**D1.1** Every other part of the app is in git. Why is the faults ConfigMap not?
+
+<details><summary>Answer</summary>
+
+Because Argo CD's history is what the analyzer reads to answer "what changed before this incident?". A fault
+switched on through git would be a commit right at the start of the incident: the analyzer would find the cause
+without diagnosing anything, and the recordings would be worthless. So the ConfigMap is made and changed by scripts,
+outside Argo CD, and the pods mount it as optional: without it there is no fault. The real deploys stay in the
+history, because "what changed?" must be tested with them.
+
+</details>
+
+**D1.2** Why two fixed copies per service instead of an HPA?
+
+<details><summary>Answer</summary>
+
+The recordings compare incidents: an HPA would add pods during some of them and not others, so the same fault would
+look different from run to run. The database pool is also sized for a known number of processes (C1: 6 x 10
+connections). Two copies keep the app's rule (two or more) and a PodDisruptionBudget keeps one during a node drain.
+
+</details>
+
+**D1.3** The setup Job is a Sync hook in wave -3, not a PreSync hook. What would PreSync break?
+
+<details><summary>Answer</summary>
+
+PreSync hooks run before any resource of the sync, so on the very first sync the Secret `setup` would not exist yet:
+it is made by an ExternalSecret in wave -4, which is a normal resource of the Sync phase. In the Sync phase the waves
+are kept, so the ExternalSecrets come first, then setup, migrate and seed-demo, then the services.
+
+</details>

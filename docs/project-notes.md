@@ -605,3 +605,73 @@ With phase B's 0.404, the whole thing runs at about 0.45 USD an hour, before the
 - `'self'` covering `wss:` for the live connection in Firefox and Safari, not only Chromium (the app's "to check");
 - `DISHPATCH_TRUSTED_PROXIES` (the VPC) and the client's real address in the logs;
 - the AIOps scenarios and the smoke test with an internal Gateway (they reach it from inside the cluster).
+
+---
+
+## Phase D1: the app's manifests (what Argo CD deploys)
+
+### What was done
+
+A new folder, **`k8s/apps/dishpatch`**: the platform's ApplicationSet turns it into the Argo CD Application and the
+namespace `dishpatch`, with the `restricted` pod security standard and the Gateway label. In it:
+
+| File                                          | What                                                                                                                     |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `serviceaccounts.yaml`                        | `api`, `kitchen-worker`, `dispatch-worker` (their Pod Identity roles, C2), `payment-provider`, `jobs`                    |
+| `externalsecrets.yaml`                        | one Secret per process, with only its keys: `setup`, `owner`, `api`, `kitchen-worker`, `dispatch-worker`, `sales-report` |
+| `setup-job.yaml`                              | `psql -f setup.sql` as the RDS master user (Sync hook, wave -3): the five roles and the schemas                          |
+| `migrate-job.yaml`                            | the api image's `migrate`, as the owner (wave -2)                                                                        |
+| `seed-demo-job.yaml`                          | the api image's `seed-demo`, as the owner (wave -1): restaurants, menus, couriers, the demo users' rows                  |
+| `api.yaml`                                    | the Deployment, its Service, the HTTPRoute (`/api` on the Gateway), the PodDisruptionBudget                              |
+| `payment-provider.yaml`                       | the Deployment, a Service for the api only (no route), the PodDisruptionBudget                                           |
+| `kitchen-worker.yaml`, `dispatch-worker.yaml` | the Deployments and their PodDisruptionBudgets (no Service: they take work from the queues)                              |
+| `sales-report-cronjob.yaml`                   | the nightly report, as the read-only report role                                                                         |
+| `kustomization.yaml`                          | the files, the RDS CA bundle and `setup.sql` as ConfigMaps, the four images on GHCR with the app's tag                   |
+
+`.gitignore` got one exception: the RDS CA bundle is a `.pem` file, and the template's `*.pem` rule would keep it out
+of git (Timeledger's lesson: CI rendered an empty folder green, Argo CD failed).
+
+**A local change that goes with it** (git-ignored): GitOps on, so Argo CD deploys the folder.
+
+```bash
+sed -i 's|^enable_gitops = false|enable_gitops = true|' terraform/platform/terraform.tfvars
+grep -n '^enable_gitops' terraform/platform/terraform.tfvars
+```
+
+### How the app's list shaped the pods
+
+| The app says (`docs/before-the-platform.md`, "Pods")                         | So here                                                                                                 |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| UID 1654, read-only root filesystem, a writable `/tmp`                       | `runAsUser: 1654`, `readOnlyRootFilesystem`, an `emptyDir` on `/tmp`; all of `restricted`               |
+| two copies or more                                                           | `replicas: 2` for each service, copies on different nodes (`minDomains: 2`), a PodDisruptionBudget each |
+| liveness `/healthz`, readiness `/readyz`, `timeoutSeconds: 3` or more        | both on the management port (8081), 3 s timeouts                                                        |
+| a startup probe that allows 20 seconds or more                               | 2 s x 15 = 30 s                                                                                         |
+| 60 MiB for the api after the start, 175 under load, a first limit of 384 MiB | api: request 256 Mi, limit 384 Mi; workers 128/256 Mi; payment provider 64/128 Mi; no CPU limits        |
+| no ephemeral-storage limit below what the kubelet keeps of the logs          | no ephemeral-storage limit at all                                                                       |
+| `preStop` sleep, grace above 25 s plus the sleep                             | 5 s sleep, 35 s grace                                                                                   |
+| the faults: a ConfigMap as a folder, no `subPath`, the switch and the file   | `DISHPATCH_FAULTS_ENABLED=true`, the file in `/etc/dishpatch/faults`, the ConfigMap `optional`          |
+| the ports 8081 stay inside the cluster                                       | Services and the route use 8080 only; Prometheus reads 8081 (phase D2)                                  |
+
+### Why: the decisions
+
+| Decision                | Chosen                                            | Rejected, and why                                                                                                                                      |
+| ----------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| the faults ConfigMap    | outside git, made by a script, mounted `optional` | in git: every switched-on fault would be a commit, and Argo CD's history is the analyzer's "what changed" (the app: "leave it out of the change feed") |
+| scaling                 | two fixed copies, no HPA                          | an HPA: the number of pods would differ between recordings, and the database pool is sized for 2 x 3 processes (C1)                                    |
+| the per-process secrets | explicit keys per ExternalSecret                  | `dataFrom` the whole config: shorter, but every process would get every setting, and the listing per process is the documentation of who needs what    |
+| seed-demo               | a Sync hook on every sync                         | once by hand: it does nothing when the data is there, and a rebuilt database gets its demo data without a step                                         |
+| the load generator      | not here (k8s/jobs, phase D3)                     | a Deployment here: Argo CD would keep it running for ever, and a scenario's load must start and stop with the scenario                                 |
+| the sales report        | a nightly CronJob with 2 readers                  | none: it is a real part of the app (the accounting), and the noisy-neighbour scenario is the same program with other settings                          |
+
+### Checked before the pull request
+
+`kustomize build` renders 28 objects; `kubeconform` (strict, Kubernetes schemas) finds them valid, the six
+ExternalSecrets and the HTTPRoute are checked by CI's CRD schemas (`helm-charts` job). Prettier clean.
+
+### To check live
+
+- Pod Identity with `automountServiceAccountToken: false` (the agent mounts its own token; the services must get
+  their AWS credentials);
+- the setup Job as the master user on RDS, migrate and seed-demo, in that order, on the first sync;
+- two copies of each service on two different nodes from the first sync (`minDomains: 2`);
+- a fault switched on reaches the pods within a minute through the optional ConfigMap.

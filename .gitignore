@@ -80,3 +80,7 @@ playwright-report/
 id_rsa*
 id_ed25519*
 secrets/
+# The RDS certificate authorities (public certificates, no key): the pods check the database against them
+# (k8s/apps/dishpatch/kustomization.yaml). The *.pem rule above would keep the file out of git, and Argo CD's sync
+# would fail on the missing file (Timeledger's lesson).
+!k8s/apps/dishpatch/rds-ca/eu-west-1-bundle.pem

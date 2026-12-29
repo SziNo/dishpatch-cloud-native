@@ -6,8 +6,8 @@ several .NET services talking over HTTP, queues, a cache and live connections, o
 be switched on from configuration, and a catalog of incidents with their known causes. Here it is **watched, loaded,
 broken and repaired** on a real cluster, and the platform's analyzer is measured and tuned on it.
 
-> **Status:** phase C written: the database, the queues, the cache, sign-in and the frontend in `terraform/app` (not
-> built yet). Next: phase D, the manifests. Nothing is built on AWS yet.
+> **Status:** phase D1, the app's manifests in `k8s/apps/dishpatch` (written, not built yet). Nothing is built on
+> AWS yet: everything is tested in one live session at the end.
 
 ## Built on
 
