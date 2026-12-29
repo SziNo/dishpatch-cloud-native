@@ -1,0 +1,81 @@
+# The frontend's deploy: build the Vue app, upload it to the S3 bucket, tell CloudFront to fetch the new index.html.
+# Not GitOps: static files in a bucket are not a Kubernetes object, so Argo CD has nothing to do with them.
+# In the `production` environment: I approve every run, only main may run it, and only its jobs read the frontend
+# role, the bucket and the distribution (set by scripts/dishpatch-github-values.sh after terraform/app's apply).
+# No config.json to keep: the app asks GET /api/config who the identity provider is (terraform/app/frontend.tf).
+name: app-frontend-deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/dishpatch/frontend/**
+      - .github/workflows/app-frontend-deploy.yml
+  workflow_dispatch: # by hand: the first deploy of a fresh build (gh workflow run app-frontend-deploy.yml)
+
+# No rights by default; the job asks only for what it needs.
+permissions: {}
+
+concurrency:
+  group: app-frontend-deploy
+  cancel-in-progress: false # an upload is never cut in half: the next one waits
+
+jobs:
+  frontend:
+    name: frontend
+    # Off until the lab is built and its values are in GitHub (the template's github-ci-secrets.sh sets CI_AWS_ENABLED)
+    if: vars.CI_AWS_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production # the approval; and the OIDC sub ends with :environment:production (the role's trust)
+    permissions:
+      contents: read
+      id-token: write # the OIDC token for AWS
+    defaults:
+      run:
+        working-directory: apps/dishpatch/frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The same Node as app-ci's app-frontend job (the checks passed there).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Build
+        run: |
+          npm ci
+          npm run build
+
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_FRONTEND_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-frontend-${{ github.run_id }} # shows up in CloudTrail
+          mask-aws-account-id: true
+
+      # Two cache rules, three uploads:
+      #   assets/   Vite's files, with a hash in their names: a new build has new names, so a browser may keep them a year
+      #   the rest  index.html, favicon.svg: always asked again, so a new build is seen at once
+      # 1. the new assets first (nothing deleted), 2. the rest (an older build's other files deleted),
+      # 3. the assets again with --delete: the new index.html never points at a file already gone.
+      - name: Upload to S3
+        env:
+          BUCKET: ${{ secrets.FRONTEND_BUCKET }}
+        run: |
+          aws s3 sync dist/assets "s3://$BUCKET/assets" --cache-control "public, max-age=31536000, immutable"
+          aws s3 sync dist "s3://$BUCKET" --delete --exclude "assets/*" --cache-control "no-cache"
+          aws s3 sync dist/assets "s3://$BUCKET/assets" --delete --cache-control "public, max-age=31536000, immutable"
+
+      # The edge locations may hold the old index.html for a while: drop it, and wait until they did.
+      - name: Refresh CloudFront
+        env:
+          DISTRIBUTION: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+        run: |
+          id=$(aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION" --paths "/index.html" "/" \
+            --query Invalidation.Id --output text)
+          aws cloudfront wait invalidation-completed --distribution-id "$DISTRIBUTION" --id "$id"
+          echo "### Frontend deployed (invalidation $id)" >> "$GITHUB_STEP_SUMMARY"

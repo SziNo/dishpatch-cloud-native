@@ -10,11 +10,12 @@
 #   - actionlint and zizmor left out: terraform-pr.yml's workflow-lint already runs them on every workflow;
 #   - the incident catalog and service catalog checks and the scorer's test left out: docs/incidents, docs/runbooks
 #     and dataset/ are not copied in phase A (docs/project-notes.md, phase A, says why and when);
-#   - a new job, app-push: after a merge to main, the images go to GHCR (the app repository only built them).
+#   - a new job, app-push: after a merge to main, the images go to GHCR (the app repository only built them);
+#   - a new job, app-bump (phase D3): the deploy bot writes the new tag into k8s/, for Argo CD.
 #
 # The job names app-backend, app-image, app-frontend and app-lint are required checks of the main ruleset
 # (scripts/github-setup.sh, REQUIRED_CHECKS): renaming one means updating that list too. app-push is skipped on pull
-# requests, so it is not one of them.
+# requests, so it is not one of them, and neither is app-bump.
 name: app-ci
 
 on:
@@ -183,7 +184,9 @@ jobs:
       - name: The SLO rules
         run: apps/dishpatch/scripts/slo-rules.sh --check
       - name: shellcheck
-        run: shellcheck apps/dishpatch/scripts/*.sh
+        run: |
+          shellcheck apps/dishpatch/scripts/*.sh
+          cd scripts && shellcheck -x dishpatch-*.sh # this project's own scripts (they load lib/common.sh)
       # Only the syntax: no image is downloaded. The second file has its own workflow, app-observability.yml.
       - name: The compose files
         run: |
@@ -207,6 +210,8 @@ jobs:
     permissions:
       contents: read
       packages: write # push to GHCR with GITHUB_TOKEN
+    outputs:
+      sha: ${{ steps.push.outputs.sha }} # the images' tag, for app-bump
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -221,12 +226,14 @@ jobs:
       - name: The NuGet folder exists
         run: mkdir -p ~/.nuget/packages
       - name: Build and push (once per change of apps/dishpatch)
+        id: push
         env:
           GH_TOKEN: ${{ github.token }}
           ACTOR: ${{ github.actor }}
           REPOSITORY: ${{ github.repository }}
         run: |
           sha=$(git log -1 --format=%H -- apps/dishpatch)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
           registry="ghcr.io/${REPOSITORY,,}"
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
           # The release image is pushed last: if it exists, every image of this commit does.
@@ -251,3 +258,90 @@ jobs:
             push "dishpatch-$service:local" "$registry/$service:$sha"
           done
           push dishpatch-api:0.2.0 "$registry/api:$sha-0.2.0"
+
+  # ---------- After the push: the new tag into git, for Argo CD (GitOps) ----------
+  # The deploy bot (a GitHub App) opens a pull request that writes the images' tag into
+  # k8s/apps/dishpatch/kustomization.yaml and k8s/jobs/*/kustomization.yaml, and turns on auto-merge. The required
+  # checks run on it, the ruleset merges it, Argo CD sees the new tag and syncs: setup, migrate, seed-demo, then
+  # the services roll over. This workflow never touches the cluster.
+  #
+  # Why a GitHub App and not GITHUB_TOKEN: main takes only pull requests with green checks, and a pull request opened
+  # with GITHUB_TOKEN starts no workflow (GitHub's guard against loops), so it would wait for ever. The bot's pull
+  # request changes only k8s/, so app-push finds the images there already and this job finds the tag unchanged:
+  # no loop. Off until the bot exists (DEPLOY_BOT_CLIENT_ID, docs/project-notes.md, phase D3).
+  app-bump:
+    name: app-bump
+    needs: app-push
+    if: vars.DEPLOY_BOT_CLIENT_ID != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {} # everything below is done with the deploy bot's own token, not GITHUB_TOKEN
+    steps:
+      # A token of the deploy bot: valid for an hour, for THIS repository only, narrowed to the two rights the bump
+      # needs (the App has no more either). Revoked at the end of the job.
+      - name: Deploy bot token
+        id: bot
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.DEPLOY_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.DEPLOY_BOT_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write # a branch and a commit
+          permission-pull-requests: write # the pull request and its auto-merge
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main # the newest main, not the commit that started the run: the bump goes on top of it
+          token: ${{ steps.bot.outputs.token }}
+          persist-credentials: false # the token is given to git push below, not left in .git/config
+
+      # yq (on the runner) edits the YAML in place and keeps the comments. Every image of the app gets the same tag:
+      # they are built from the same commit. The 0.2.0 release is never written here: a scenario deploys it (phase G).
+      - name: Write the new tag
+        env:
+          SHA: ${{ needs.app-push.outputs.sha }}
+        run: |
+          for file in k8s/apps/dishpatch/kustomization.yaml k8s/jobs/*/kustomization.yaml; do
+            yq -i '(.images[] | select(.newName | test("^ghcr.io/szino/dishpatch-cloud-native/"))).newTag = strenv(SHA)' "$file"
+            grep -n "newTag:" "$file"
+          done
+          if git diff --quiet; then
+            echo "The tag is already $SHA: nothing to deploy"
+            echo "unchanged=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Open the pull request, auto-merge
+        if: env.unchanged != 'true'
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          BOT_SLUG: ${{ steps.bot.outputs.app-slug }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ needs.app-push.outputs.sha }}
+        run: |
+          short=${SHA:0:7}
+          branch="deploy/dishpatch-$short"
+
+          # Older deploy pull requests still open: closed, this one replaces them (they would conflict on the tags).
+          gh pr list --repo "$REPOSITORY" --state open --json number,headRefName \
+            --jq '.[] | select(.headRefName | startswith("deploy/dishpatch-")) | .number' \
+            | while read -r number; do
+                gh pr close "$number" --repo "$REPOSITORY" --delete-branch --comment "Replaced by the deploy of $short."
+              done
+
+          # The commit's author: the bot's own account (<id>+<slug>[bot]), so git log shows who changed the tag
+          bot_id=$(gh api "users/${BOT_SLUG}%5Bbot%5D" --jq .id)
+          git config user.name "${BOT_SLUG}[bot]"
+          git config user.email "${bot_id}+${BOT_SLUG}[bot]@users.noreply.github.com"
+
+          git switch -c "$branch"
+          git commit -am "deploy: dishpatch $short"
+          # The token only for this push, through a header (as actions/checkout does), never in .git/config
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push origin "$branch"
+
+          url=$(gh pr create --repo "$REPOSITORY" --base main --head "$branch" \
+            --title "deploy: dishpatch $short" \
+            --body "The images of $SHA. Merged by auto-merge once the required checks are green; Argo CD then deploys it.")
+          gh pr merge "$url" --auto --squash --delete-branch
+          echo "### Deploy pull request: $url" >> "$GITHUB_STEP_SUMMARY"

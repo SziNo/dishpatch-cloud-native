@@ -7,7 +7,7 @@ things live there twice. Each copy has one source, in the app:
   k8s/apps/dishpatch/setup/setup.sql              == apps/dishpatch/db/setup.sql
   k8s/apps/dishpatch/prometheusrule-app.yaml      spec.groups == apps/dishpatch/alerts/rules.yaml
   k8s/apps/dishpatch/prometheusrule-slo.yaml      spec.groups == apps/dishpatch/alerts/slo-rules.yaml (Sloth's)
-  the postgres image of setup-job.yaml            == the one in apps/dishpatch/compose.yaml
+  the postgres image of every psql Job            == the one in apps/dishpatch/compose.yaml
 
 The rule files are wrapped as text, not parsed: the copy keeps the source's lines exactly, indented under spec.
 
@@ -77,9 +77,10 @@ def main() -> int:
             problems.append(f"{target} is not {source} wrapped (run with --write)")
 
     compose = postgres_image((APP / "compose.yaml").read_text(encoding="utf-8"))
-    job = postgres_image((K8S / "setup-job.yaml").read_text(encoding="utf-8"))
-    if compose != job:
-        problems.append(f"setup-job.yaml runs {job}, compose.yaml {compose}: move them together")
+    for job_file in (K8S / "setup-job.yaml", Path("k8s/jobs/link-demo-users/job.yaml")):
+        job = postgres_image(job_file.read_text(encoding="utf-8"))
+        if compose != job:
+            problems.append(f"{job_file} runs {job}, compose.yaml {compose}: move them together")
 
     for problem in problems:
         print(problem)

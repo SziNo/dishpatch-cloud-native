@@ -1,0 +1,92 @@
+# The demo users' rows (made by seed-demo with the local Keycloak's `sub`) get the `sub` of their Cognito accounts.
+# Cognito makes its own `sub` and it cannot be chosen, so without this the demo staff would not be linked to their
+# restaurants. scripts/dishpatch-prepare.sh writes the ConfigMap demo-subjects (one UPDATE per user: old sub, new
+# sub; no secret in it), applies this Job and waits for it. Safe to run again: an UPDATE that finds the old sub no
+# more changes nothing.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: link-demo-users
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 600 # its log stays 10 minutes, then the Job goes
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: link-demo-users
+    spec:
+      serviceAccountName: jobs
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      nodeSelector:
+        node-role: apps
+      securityContext:
+        runAsNonRoot: true # (restricted)
+        runAsUser: 999 # the image's own "postgres" user
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault # (restricted)
+      containers:
+        - name: link-demo-users
+          image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+          command: ["psql", "-v", "ON_ERROR_STOP=1", "-f", "/sql/link.sql"]
+          # psql's names, from the Secret "owner" (k8s/apps/dishpatch/externalsecrets.yaml): the owner may update the
+          # users table, and nothing here needs more.
+          env:
+            - name: PGHOST
+              valueFrom:
+                { secretKeyRef: { name: owner, key: DISHPATCH_DB_HOST } }
+            - name: PGPORT
+              valueFrom:
+                { secretKeyRef: { name: owner, key: DISHPATCH_DB_PORT } }
+            - name: PGDATABASE
+              valueFrom:
+                { secretKeyRef: { name: owner, key: DISHPATCH_DB_NAME } }
+            - name: PGSSLROOTCERT
+              valueFrom:
+                { secretKeyRef: { name: owner, key: DISHPATCH_DB_TLS_CA_FILE } }
+            - name: PGPASSWORD
+              valueFrom:
+                {
+                  secretKeyRef:
+                    { name: owner, key: DISHPATCH_DB_OWNER_PASSWORD },
+                }
+            - name: PGUSER
+              value: dishpatch_owner # fixed in the app (Dishpatch.Data/DatabaseRoles.cs)
+            - name: PGSSLMODE
+              value: verify-full
+            - name: PGAPPNAME
+              value: dishpatch-link-demo-users
+            - name: HOME
+              value: /tmp
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false # (restricted)
+            capabilities:
+              drop: ["ALL"] # (restricted)
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: sql
+              mountPath: /sql
+              readOnly: true
+            - name: rds-ca
+              mountPath: /etc/dishpatch/rds-ca
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: sql
+          configMap:
+            name: demo-subjects # written by scripts/dishpatch-prepare.sh
+        - name: rds-ca
+          configMap:
+            name: rds-ca # from the app's folder (fixed name)
