@@ -152,3 +152,37 @@ manifests. Turned on before that, it would run on its own Karpenter node with no
 the phase that gives it something to do, and its node then goes into the cost.
 
 </details>
+
+## Phase C1: the database and its secrets
+
+**C1.1** Why is every database role's password in its own secret, not all five in one?
+
+<details><summary>Answer</summary>
+
+Because External Secrets reads whole secrets: whoever may use a secret can take any of its keys. With one secret,
+every service's ExternalSecret could name the other roles' passwords too. With one secret per role, the api's
+ExternalSecret can only take `db-api`. The setup Job, which really needs all five, takes all five secrets.
+
+</details>
+
+**C1.2** Timeledger used `db.t4g.micro`. Why `db.t4g.small` here?
+
+<details><summary>Answer</summary>
+
+Dishpatch has more connections: three services with two copies each, plus migrate and an administrator, and the
+sales report, which plays a noisy neighbour with up to 40 readers. A micro allows about 80 connections; the noisy
+neighbour would then end in "too many connections", an incident the catalog does not describe. The small allows about
+200, so the incident is the one it should be: a slow database for everyone.
+
+</details>
+
+**C1.3** The password of a role is changed in Secrets Manager. When does a running service use the new one?
+
+<details><summary>Answer</summary>
+
+Only after a restart. The services read the password once, at the start, and the open connections keep working, so
+`/readyz` does not notice (the app measured it: its incident "rotated-password"). A rotation is therefore three
+steps: raise `db_password_version` and apply, run the setup Job (it sets the new passwords in the database), and
+restart the deployments.
+
+</details>

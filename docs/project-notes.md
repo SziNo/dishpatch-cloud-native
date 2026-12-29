@@ -387,3 +387,60 @@ nodes are a first guess: four services with two copies each and the load generat
 (`before-the-platform.md`). Not counted yet: what phase C adds (RDS PostgreSQL, ElastiCache Valkey, SQS, Cognito,
 CloudFront, S3, Secrets Manager), the GitOps node of phase D, and the Bedrock calls (cents). Each phase C part adds
 its line here. Nothing is built until a live test, and everything is torn down the same day.
+
+---
+
+## Phase C1: the database and its secrets
+
+### What was done
+
+A new root, **`terraform/app`**: this project's own AWS parts, built after the platform and destroyed before it.
+The template's scripts already know it (`apply-all.sh` builds it when `terraform/app/terraform.tfvars` exists,
+`teardown.sh` destroys it first, CI validates it). C1 is its first part:
+
+- **RDS for PostgreSQL 18** (`database.tf`): private subnets only, reachable from the cluster's nodes only (port
+  5432), TLS required (`rds.force_ssl`), encrypted, one zone, a day of backups, Performance Insights (7 days, free).
+  The master user `dishpatch_admin` is only for the setup Job.
+- **Seven secrets** in Secrets Manager (`secrets.tf`), under fixed names: the master user, one per database role
+  (`owner`, `api`, `kitchen`, `dispatch`, `report`) and `dishpatch/config` with the settings Terraform knows. The
+  passwords are ephemeral and write-only: they are in no plan and no state.
+- **External Secrets** (`external-secrets.tf`, `iam.tf`): the operator, its Pod Identity role (reads exactly these
+  secrets) and a ClusterSecretStore that only the `dishpatch` namespace may use. The ExternalSecrets themselves come
+  from git in phase D.
+- Taken over from Timeledger's C1 with the app's names: the providers, the cluster lookup, the parameter group, the
+  chart of the ClusterSecretStore, the backend files, the lock file (without the `archive` provider: no Lambda here).
+
+### How the app's database rules shaped it
+
+| The app says (`apps/dishpatch/db/README.md`)                                    | So here                                                                                                        |
+| ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| five roles, `setup.sql` sets them, run by an administrator that is no superuser | the RDS master user is that administrator (it has `CREATEROLE` and owns the database `db_name` makes)          |
+| `setup.sql` reads `DISHPATCH_DB_<ROLE>_PASSWORD`                                | one secret per role with one key, `password`: the setup Job's ExternalSecret names the five keys as psql wants |
+| a running service gets only its own password, as `DISHPATCH_DB_PASSWORD`        | each service's ExternalSecret takes only its role's secret                                                     |
+| `migrate` and `seed-demo` read `DISHPATCH_DB_OWNER_PASSWORD`                    | the `db-owner` secret, for those Jobs only                                                                     |
+| TLS `VerifyFull`, the CA from `DISHPATCH_DB_TLS_CA_FILE`                        | `rds.force_ssl` on; the eu-west-1 CA bundle at `/etc/dishpatch/rds-ca/...`, mounted in phase D                 |
+| 20 connections per process by default                                           | `db_pool_size` (10): six processes = 60, under `max_connections` with room for the noisy report                |
+| a changed password needs a restart of the pods (they read it once)              | a rotation is three steps: raise `db_password_version`, run the setup Job, restart the deployments             |
+
+### Why: the decisions
+
+| Decision                  | Chosen                                        | Rejected, and why                                                                                                                                                                             |
+| ------------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the instance              | `db.t4g.small` (2 GiB, about 200 connections) | `db.t4g.micro` as in Timeledger (about 80): the sales report plays a noisy neighbour with up to 40 readers; on a micro the incident would be "out of connections", not the one in the catalog |
+| the role secrets          | one per role, key `password`                  | one secret with all five: every service's ExternalSecret could read the others' passwords (the store gives a whole secret's keys to whoever can read it)                                      |
+| the master password       | ephemeral, write-only, in our own secret      | `manage_master_user_password`: RDS names its secret `rds!db-<uuid>`, and git needs a fixed name                                                                                               |
+| Performance Insights      | on, 7 days (free)                             | off: the app's own notes say the database's metrics (CPU, connections by role) would show the noisy neighbour at once, and locally there were none                                            |
+| the passwords' characters | letters and digits                            | special characters: they would need escaping in a connection string and in psql                                                                                                               |
+
+### Checked before the pull request
+
+`terraform fmt` (here with OpenTofu's, the same rules); every resource and argument compared with Timeledger's C1,
+which was applied live. `terraform validate` and the chart's `helm lint` run in CI (`terraform-checks`,
+`helm-charts`): this sandbox cannot download providers or Helm.
+
+### To check live (phase F)
+
+- the setup Job as the master user, without superuser (Timeledger's trap was the bootstrap that worked everywhere
+  but on RDS; Dishpatch's `setup.sql` is tested in CI with an administrator that is not a superuser);
+- `max_connections` of `db.t4g.small`, and the connections of every process under load;
+- Performance Insights' metrics reaching Prometheus (phase E).
