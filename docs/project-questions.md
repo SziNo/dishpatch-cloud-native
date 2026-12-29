@@ -267,3 +267,128 @@ inside the VPC; the pods (the smoke test, the AIOps scenarios, the load generato
 VPC anyway. It also saves the three public IPv4 addresses.
 
 </details>
+
+## Phase D1: the app's manifests
+
+**D1.1** Every other part of the app is in git. Why is the faults ConfigMap not?
+
+<details><summary>Answer</summary>
+
+Because Argo CD's history is what the analyzer reads to answer "what changed before this incident?". A fault
+switched on through git would be a commit right at the start of the incident: the analyzer would find the cause
+without diagnosing anything, and the recordings would be worthless. So the ConfigMap is made and changed by scripts,
+outside Argo CD, and the pods mount it as optional: without it there is no fault. The real deploys stay in the
+history, because "what changed?" must be tested with them.
+
+</details>
+
+**D1.2** Why two fixed copies per service instead of an HPA?
+
+<details><summary>Answer</summary>
+
+The recordings compare incidents: an HPA would add pods during some of them and not others, so the same fault would
+look different from run to run. The database pool is also sized for a known number of processes (C1: 6 x 10
+connections). Two copies keep the app's rule (two or more) and a PodDisruptionBudget keeps one during a node drain.
+
+</details>
+
+**D1.3** The setup Job is a Sync hook in wave -3, not a PreSync hook. What would PreSync break?
+
+<details><summary>Answer</summary>
+
+PreSync hooks run before any resource of the sync, so on the very first sync the Secret `setup` would not exist yet:
+it is made by an ExternalSecret in wave -4, which is a normal resource of the Sync phase. In the Sync phase the waves
+are kept, so the ExternalSecrets come first, then setup, migrate and seed-demo, then the services.
+
+</details>
+
+## Phase D2: metrics, alerts, SLOs, dashboard
+
+**D2.1** Why does the PodMonitor rewrite the `job` label?
+
+<details><summary>Answer</summary>
+
+The app's alert and SLO rules select their series with `job="dishpatch-api"` and similar. The Prometheus operator
+names a PodMonitor's job `<namespace>/<name>` by default, so every rule would silently match nothing, and a silent rule
+looks like a healthy system. The relabelling makes the job `dishpatch-` plus the pod's name label.
+
+</details>
+
+**D2.2** The rule files live twice. What keeps the copy from drifting?
+
+<details><summary>Answer</summary>
+
+`check-dishpatch-k8s.py` in `app-lint`: it wraps the source again and compares it with the copy, line by line, in
+every pull request. A change of the app's rules without `--write` fails the check; so does an edit of the copy. The
+same script checks the copy of `setup.sql` and that the setup Job's postgres image is the one in `compose.yaml`.
+
+</details>
+
+## Phase D3: the deploy, the demo users, the load
+
+**D3.1** The bot's pull request is merged, and `app-ci` runs on main again. Why does that not start an endless loop
+of deploy pull requests?
+
+<details><summary>Answer</summary>
+
+The bot changes only `k8s/`. On main, `app-push` takes the last commit that changed `apps/dishpatch`, which is the
+same as before, finds its images in GHCR and pushes nothing; `app-bump` then writes the same tag, sees no change in
+git and stops. A new deploy pull request needs a new change of the app.
+
+</details>
+
+**D3.2** Why does the lab need a Job to link the demo users, when locally it just works?
+
+<details><summary>Answer</summary>
+
+Locally, Keycloak's realm file gives each demo user a fixed `sub`, the same that seed-demo writes into the users
+table, so staff-bistro's row with its restaurant matches the token. Cognito makes its own `sub` and it cannot be set.
+The prepare script reads each new account's `sub` and the Job updates the matching row, so the staff keep their
+restaurants and the app still links people by `sub`, as an OpenID Connect app should.
+
+</details>
+
+**D3.3** Why is a pull request opened by the bot, not by the workflow's own `GITHUB_TOKEN`?
+
+<details><summary>Answer</summary>
+
+A pull request made with `GITHUB_TOKEN` starts no workflow: GitHub's guard against loops. The required checks would
+never run, and the ruleset would never let it merge. The GitHub App's token is a different identity, so its pull
+request runs the checks like any other, and auto-merge finishes it.
+
+</details>
+
+## Phase E: the AIOps layer on the app
+
+**E.1** Why does every app alert get a `namespace` label that the app's own rules do not have?
+
+<details><summary>Answer</summary>
+
+The app's rules add up their series by job and route, so the namespace label is gone from the result. The analyzer
+decides where to look by the alerts: it asks Loki and Tempo for the namespaces they name. An alert without a
+namespace would come with no logs at all, and the analyzer would judge from metrics alone. The copy of the rules gets
+the label; the app's source stays as it is.
+
+</details>
+
+**E.2** The faults' metric and log lines are hidden from the analyzer. Why not simply tell the analyzer to ignore
+them?
+
+<details><summary>Answer</summary>
+
+Because they are the answer key: a line saying "fault kitchen.slow is on" names the cause outright. If they are
+stored, one query that forgets the exclusion is enough to leak them, and the recordings would measure nothing.
+Never storing them (the metric dropped at the scrape, the log lines not written) leaves nothing to forget.
+
+</details>
+
+**E.3** Why can the platform's `aiops-scenario.sh` not break a Dishpatch Deployment, when it could break the demo's?
+
+<details><summary>Answer</summary>
+
+The demo ran without Argo CD. Dishpatch is deployed by Argo CD with self-heal: a Deployment changed by hand is put
+back to what git says within seconds, so the scenario's new image or setting would vanish before an alert fires. The
+app's faults come through a ConfigMap that is outside git, so they stay until the script switches them off. A deploy
+scenario on Dishpatch has to be a commit, as a real deploy is.
+
+</details>

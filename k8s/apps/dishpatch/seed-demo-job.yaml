@@ -1,0 +1,63 @@
+# The demo data (restaurants, menus, couriers, the demo users' rows), as the owner role, on EVERY sync: a Sync hook
+# in wave -1, after migrate. It does nothing when the data is already there, so a second sync changes nothing. The
+# dispatch-worker needs the couriers, the frontend the restaurants. The demo users' Cognito accounts are linked to
+# their rows by scripts/dishpatch-prepare.sh (Cognito makes its own `sub`).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: seed-demo
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 600 # a stuck lock or a wrong password gives up after 10 minutes
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: seed-demo
+    spec:
+      serviceAccountName: jobs
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      nodeSelector:
+        node-role: apps
+      securityContext:
+        runAsNonRoot: true # (restricted) the image's user is 1654
+        runAsUser: 1654
+        runAsGroup: 1654
+        seccompProfile:
+          type: RuntimeDefault # (restricted)
+      containers:
+        - name: seed-demo
+          image: api # a name only: kustomization.yaml (images) puts the GHCR address and the tag here
+          args: ["seed-demo"] # the api image's commands (apps/dishpatch/api/README.md): seed-demo
+          # The database and the owner role (DISHPATCH_DB_OWNER_PASSWORD): externalsecrets.yaml, "owner".
+          envFrom:
+            - secretRef:
+                name: owner
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false # (restricted)
+            capabilities:
+              drop: ["ALL"] # (restricted)
+            readOnlyRootFilesystem: true # the image is built for it: writable /tmp only
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: rds-ca
+              mountPath: /etc/dishpatch/rds-ca
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: rds-ca
+          configMap:
+            name: rds-ca

@@ -1,0 +1,63 @@
+# The schema (EF Core migrations, inside the api image: the "migrate" command), as the owner role, on EVERY sync,
+# before the new code runs: an Argo CD Sync hook in wave -2, after setup (-3), before seed-demo (-1) and the services
+# (0). Safe to run every time and beside the old pods: it waits for another running command, a schema at the newest
+# version is left alone, and the migrations stay backward compatible (the app's rule: expand, then contract).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 600 # a stuck lock or a wrong password gives up after 10 minutes
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: migrate
+    spec:
+      serviceAccountName: jobs
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      nodeSelector:
+        node-role: apps
+      securityContext:
+        runAsNonRoot: true # (restricted) the image's user is 1654
+        runAsUser: 1654
+        runAsGroup: 1654
+        seccompProfile:
+          type: RuntimeDefault # (restricted)
+      containers:
+        - name: migrate
+          image: api # a name only: kustomization.yaml (images) puts the GHCR address and the tag here
+          args: ["migrate"] # the api image's commands (apps/dishpatch/api/README.md): migrate
+          # The database and the owner role (DISHPATCH_DB_OWNER_PASSWORD): externalsecrets.yaml, "owner".
+          envFrom:
+            - secretRef:
+                name: owner
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false # (restricted)
+            capabilities:
+              drop: ["ALL"] # (restricted)
+            readOnlyRootFilesystem: true # the image is built for it: writable /tmp only
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: rds-ca
+              mountPath: /etc/dishpatch/rds-ca
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: rds-ca
+          configMap:
+            name: rds-ca

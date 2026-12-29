@@ -1,0 +1,84 @@
+# The five database roles and the three schemas (apps/dishpatch/db/setup.sql), as the RDS master user, on EVERY sync:
+# an Argo CD Sync hook in wave -3, before the migration (-2). setup.sql is safe to run again: a role that exists only
+# gets its password from the secret again, so a rotation (db_password_version in terraform/app) takes effect here.
+# It needs no superuser: RDS's master user has CREATEROLE and owns the database (Timeledger's trap: a script that
+# worked everywhere but on RDS; this one is tested in CI with an administrator that is not a superuser).
+# Not a PreSync hook: PreSync runs before every resource of the sync, so on the first sync the Secret "setup" (made
+# by an ExternalSecret in wave -4) would not exist yet. In the Sync phase the waves are kept.
+#
+# psql from the official PostgreSQL image, the same pin as apps/dishpatch/compose.yaml (app-lint checks they agree).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: setup
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "-3"
+    # The previous run's Job is deleted when the next sync creates a new one: its logs stay until then.
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 2 # three tries: a database that is still starting gets a second chance
+  activeDeadlineSeconds: 300 # the script takes a second; 5 minutes means something is wrong (network, password)
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: setup
+    spec:
+      serviceAccountName: jobs
+      automountServiceAccountToken: false
+      restartPolicy: Never # a failed try is a new pod (its logs stay): backoffLimit counts them
+      nodeSelector:
+        node-role: apps
+      securityContext:
+        runAsNonRoot: true # (restricted)
+        runAsUser: 999 # the image's own "postgres" user: psql needs no root
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault # (restricted)
+      containers:
+        - name: setup
+          image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+          # Not the image's entrypoint (that starts a server): psql only. setup.sql sets ON_ERROR_STOP itself.
+          command: ["psql", "-f", "/setup/setup.sql"]
+          # PGHOST, PGPORT, PGDATABASE, PGSSLROOTCERT, PGUSER, PGPASSWORD (psql reads them) and the five roles'
+          # passwords (setup.sql reads them with \getenv): externalsecrets.yaml, "setup".
+          envFrom:
+            - secretRef:
+                name: setup
+          env:
+            - name: PGSSLMODE # TLS, the certificate AND the host name checked against the RDS CA bundle
+              value: verify-full
+            - name: PGAPPNAME # shown in pg_stat_activity: who is connected
+              value: dishpatch-setup
+            - name: HOME # psql looks for ~/.psqlrc; the root filesystem is read-only, /tmp is writable
+              value: /tmp
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false # (restricted)
+            capabilities:
+              drop: ["ALL"] # (restricted)
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: setup-sql
+              mountPath: /setup
+              readOnly: true
+            - name: rds-ca
+              mountPath: /etc/dishpatch/rds-ca # the folder of DISHPATCH_DB_TLS_CA_FILE (terraform/app/secrets.tf)
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: setup-sql
+          configMap:
+            name: setup-sql # kustomization.yaml adds the content hash to this name
+        - name: rds-ca
+          configMap:
+            name: rds-ca
