@@ -13,6 +13,8 @@
 #   dishpatch/db-dispatch   password             the dispatch-worker
 #   dishpatch/db-report     password             the sales-report CronJob
 #   dishpatch/cache         password             the api (DISHPATCH_CACHE_PASSWORD): Valkey's auth token (C2)
+#   dishpatch/load          password             the demo users' password (C3): the load generator signs in with it,
+#                                                and the script that creates the users in Cognito sets it (phase D)
 #   dishpatch/config        DISHPATCH_*          the settings Terraform knows: the database's and the cache's
 #                                                addresses, the queues' URLs (C2), the sign-in (C3): not secret
 #
@@ -114,12 +116,39 @@ resource "aws_secretsmanager_secret_version" "cache" {
   secret_string_wo_version = var.cache_password_version # the same number that makes a new token
 }
 
+# ---------- dishpatch/load: the demo users' password (C3) ----------
+# The load generator's customers (customer-1 ... customer-5) sign in through the real sign-in page, like a person.
+# Locally their password is "dishpatch"; here it is generated, and Cognito's policy asks for upper case, lower case
+# and digits (identity.tf).
+ephemeral "random_password" "load" {
+  length      = 32
+  special     = false
+  min_upper   = 2
+  min_lower   = 2
+  min_numeric = 2
+}
+
+resource "aws_secretsmanager_secret" "load" {
+  name                    = "${var.project_name}/load"
+  description             = "The demo users' password: the load generator, and the script that creates the users"
+  recovery_window_in_days = 0
+}
+
+resource "aws_secretsmanager_secret_version" "load" {
+  secret_id = aws_secretsmanager_secret.load.id
+
+  secret_string_wo = jsonencode({
+    DISHPATCH_LOAD_PASSWORD = ephemeral.random_password.load.result # the load generator's own variable name
+  })
+  secret_string_wo_version = var.db_password_version # rotated with the others
+}
+
 # ---------- dishpatch/config: the settings from Terraform ----------
 # Not secret, but made here and specific to this build (host names, queue URLs). External Secrets brings them into
 # the pods like the secrets; each ExternalSecret takes only the keys its process needs (phase D).
 resource "aws_secretsmanager_secret" "config" {
   name                    = "${var.project_name}/config"
-  description             = "The services' settings from Terraform (addresses, queue URLs, TLS)"
+  description             = "The services' settings from Terraform (addresses, queue URLs, TLS, sign-in)"
   recovery_window_in_days = 0
 }
 
@@ -148,6 +177,17 @@ resource "aws_secretsmanager_secret_version" "config" {
     DISHPATCH_QUEUE_KITCHEN_DLQ_URL  = aws_sqs_queue.dead_letter["kitchen"].url
     DISHPATCH_QUEUE_DISPATCH_DLQ_URL = aws_sqs_queue.dead_letter["dispatch"].url
     DISHPATCH_QUEUE_STATUS_DLQ_URL   = aws_sqs_queue.dead_letter["status"].url
+
+    # Sign-in (identity.tf): the API checks every token against these, and tells the frontend (GET /api/config).
+    DISHPATCH_AUTH_ISSUER         = local.cognito_issuer                # the exact `iss`
+    DISHPATCH_AUTH_CLIENT_ID      = aws_cognito_user_pool_client.web.id # the frontend's app client
+    DISHPATCH_AUTH_AUDIENCE       = aws_cognito_user_pool_client.web.id # a Cognito access token names it in client_id
+    DISHPATCH_AUTH_AUDIENCE_CLAIM = "client_id"                         # Cognito's access tokens have no aud
+    DISHPATCH_AUTH_GROUPS_CLAIM   = "cognito:groups"                    # staff, admin
+
+    # The load generator: through CloudFront, like the browsers, and back to the address Cognito accepts.
+    DISHPATCH_LOAD_URL          = local.frontend_url
+    DISHPATCH_LOAD_REDIRECT_URL = "${local.frontend_url}/signed-in"
 
     # Whose X-Forwarded-For the services believe: the VPC (the Gateway's Envoy pods and, in C3, CloudFront's VPC
     # origin are in it). Narrower than the app's default (every private range).
