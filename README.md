@@ -6,8 +6,8 @@ several .NET services talking over HTTP, queues, a cache and live connections, o
 be switched on from configuration, and a catalog of incidents with their known causes. Here it is **watched, loaded,
 broken and repaired** on a real cluster, and the platform's analyzer is measured and tuned on it.
 
-> **Status:** phase D written: the app's manifests, metrics, alerts, dashboard, the deploy, the demo users and the load
-> (not built yet). Nothing is built on AWS yet: everything is tested in one live session at the end.
+> **Status:** phases A to E written (the app, its AWS parts, its manifests, the deploy, the AIOps layer on it). Nothing
+> is built on AWS yet: everything is built, tested and recorded in one live session ([docs/live-test.md](docs/live-test.md)).
 
 ## Built on
 
@@ -28,20 +28,20 @@ comes back with the merge.
 
 ## Phases
 
-| Phase | What                                                                                                            | Status |
-| ----- | --------------------------------------------------------------------------------------------------------------- | ------ |
-| 0     | the repository (the upstream link), this README, the project's docs, the plan                                   | done   |
-| A     | the application in `apps/dishpatch/` (from dishpatch `592663b`), its CI, images on GHCR, the required checks    | done   |
-| B     | the settings (tfvars, repository), what differs from the earlier projects, the cost before anything is built    | done   |
-| C1    | the database: RDS for PostgreSQL 18 (TLS), its roles and secrets (Secrets Manager, External Secrets)            | done   |
-| C2    | the queues (SQS with dead letters), the cache (Valkey), one Pod Identity role per service                       | done   |
-| C3    | sign-in (Cognito), the frontend's delivery (S3, CloudFront, the VPC origin to the Gateway)                      | done   |
-| D     | the Kubernetes manifests, GitOps (Argo CD, the deploy bot), the app's alerts, SLOs, runbooks and dashboard      | done   |
-| E     | the AIOps layer on the app: its traces, its alerts to the analyzer, what the analyzer must not see or obey      |        |
-| F     | the first live test: the whole app on the platform, an order from the browser to delivery                       |        |
-| G     | recordings: the platform's scenarios and the app's own faults, with their truth; a dev and a holdout collection |        |
-| H     | tuning the analyzer on dev, the fixes upstream, the holdout scored once                                         |        |
-| I     | the last live run, the READMEs; done                                                                            |        |
+| Phase | What                                                                                                         | Status |
+| ----- | ------------------------------------------------------------------------------------------------------------ | ------ |
+| 0     | the repository (the upstream link), this README, the project's docs, the plan                                | done   |
+| A     | the application in `apps/dishpatch/` (from dishpatch `592663b`), its CI, images on GHCR, the required checks | done   |
+| B     | the settings (tfvars, repository), what differs from the earlier projects, the cost before anything is built | done   |
+| C1    | the database: RDS for PostgreSQL 18 (TLS), its roles and secrets (Secrets Manager, External Secrets)         | done   |
+| C2    | the queues (SQS with dead letters), the cache (Valkey), one Pod Identity role per service                    | done   |
+| C3    | sign-in (Cognito), the frontend's delivery (S3, CloudFront, the VPC origin to the Gateway)                   | done   |
+| D     | the Kubernetes manifests, GitOps (Argo CD, the deploy bot), the app's alerts, SLOs, runbooks and dashboard   | done   |
+| E     | the AIOps layer on the app: its traces, its alerts to the analyzer, what the analyzer must not see or obey   | done   |
+| F     | the live session (one day, built and torn down): the whole app on the platform, an order from the browser on |        |
+| G     | in the same session: the platform's scenarios and the app's own faults recorded, with their truth            |        |
+| H     | tuning the analyzer on the recordings (offline), the fixes upstream, the holdout scored once                 |        |
+| I     | a last live run if the tuning needs one, the READMEs; done                                                   |        |
 
 The plan, phase by phase, with its reasons: [docs/project-notes.md](docs/project-notes.md). Check questions:
 [docs/project-questions.md](docs/project-questions.md).
@@ -49,7 +49,8 @@ The plan, phase by phase, with its reasons: [docs/project-notes.md](docs/project
 ## Documentation
 
 - This project: [docs/project-notes.md](docs/project-notes.md), [docs/project-questions.md](docs/project-questions.md),
-  [docs/app-history.md](docs/app-history.md) (where the application came from).
+  [docs/app-history.md](docs/app-history.md) (where the application came from), [docs/live-test.md](docs/live-test.md)
+  (the live session, step by step), [docs/runbooks](docs/runbooks/README.md) (one per alert of the app).
 - The AIOps layer: [docs/aiops/](docs/aiops/how-to-use.md) and its guides in [docs/guides/aiops/](docs/guides/aiops/01-the-analyzer.md).
 - The platform underneath: [docs/](docs/README.md) (the guides, the notes, the permissions guide).
 

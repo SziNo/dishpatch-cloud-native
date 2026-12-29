@@ -23,3 +23,9 @@ spec:
         - sourceLabels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
           targetLabel: job
           replacement: dishpatch-$1
+      # Never stored (phase E): dishpatch_faults_active says which failure is switched on, the truth of the
+      # recordings, which the analyzer must not see (the app's list). The scenarios know it without Prometheus.
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          regex: dishpatch_faults_active
+          action: drop
