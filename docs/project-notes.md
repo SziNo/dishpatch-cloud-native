@@ -754,7 +754,9 @@ exactly the source's groups (5 and 18), and `promtool` accepts the platform rule
    It sets the name, the homepage, **Webhook: Active off**, and the two rights; check them before creating.
 2. Repository permissions: **Contents: Read and write**, **Pull requests: Read and write** (Metadata read-only comes
    with them). Nothing else. "Only on this account".
-3. Create; on the App's page: **Generate a private key** (a `.pem` file is downloaded), note the **Client ID**.
+3. Create; note the **Client ID** (General page, About). The key is no longer on the General page: GitHub moved it
+   to **Credentials → Key pairs** (`https://github.com/settings/apps/szino-dp-deploy-bot/key_pairs`). Generate one
+   there (a `.pem` file is downloaded). **Client secrets** next to it are for OAuth: not needed.
 4. **Install App** → only select repositories → `dishpatch-cloud-native`.
 5. In the terminal, the client id into a variable, the key into a secret, the file deleted (the key is never shown):
 
@@ -763,6 +765,23 @@ gh variable set DEPLOY_BOT_CLIENT_ID --body "<the Client ID>"
 gh secret set DEPLOY_BOT_PRIVATE_KEY < /mnt/c/Users/gembird/Downloads/szino-dp-deploy-bot.*.private-key.pem
 rm /mnt/c/Users/gembird/Downloads/szino-dp-deploy-bot.*.private-key.pem
 ```
+
+How it went (2026-12-29): the folder has two remotes (`origin` and the upstream template), so `gh variable set`
+without `-R` wrote the variable into the upstream repository, and the `gh secret set` after it refused to guess and
+failed, but the `rm` after it still ran, so that key was lost and a new one was generated. Fixed with
+`gh repo set-default SziNo/dishpatch-cloud-native` (once per folder) and `-R` on every command, with `&&` between
+`gh secret set` and `rm`:
+
+```bash
+gh repo set-default SziNo/dishpatch-cloud-native
+gh secret set DEPLOY_BOT_PRIVATE_KEY -R SziNo/dishpatch-cloud-native < /mnt/c/Users/gembird/Downloads/szino-dp-deploy-bot.2026-12-29.private-key.pem && rm /mnt/c/Users/gembird/Downloads/szino-dp-deploy-bot.2026-12-29.private-key.pem
+gh variable set DEPLOY_BOT_CLIENT_ID -R SziNo/dishpatch-cloud-native --body "<the Client ID, from the General page>"
+```
+
+The bot's first run: this documentation pull request. Its merge runs `app-push` (nothing new to push) and then
+`app-bump`, which finds that the manifests still say `23832b0` while the last change of `apps/dishpatch` is the
+flaky payment test's commit, so it opens `deploy: dishpatch <short>` and turns on auto-merge. A real test of the
+bot, without AWS.
 
 ### Why: the decisions
 
