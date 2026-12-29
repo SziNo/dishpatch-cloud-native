@@ -21,6 +21,13 @@ db_pool_size = 10
 # Raise by one to generate new database passwords (a rotation by hand); 1 for the first build.
 db_password_version = 1
 
+# ---------- The cache (ElastiCache for Valkey), C2 ----------
+cache_node_type = "cache.t4g.micro"
+# The versions ElastiCache offers: aws elasticache describe-cache-engine-versions --engine valkey --query "CacheEngineVersions[].EngineVersion"
+cache_engine_version = "8.1"
+# Raise by one for a new auth token; 1 for the first build.
+cache_password_version = 1
+
 # ---------- External Secrets ----------
 # The newest version (it must serve the external-secrets.io/v1 API: chart 0.17 or newer):
 #   helm repo add external-secrets https://charts.external-secrets.io && helm search repo external-secrets/external-secrets

@@ -12,8 +12,9 @@
 #   dishpatch/db-kitchen    password             the kitchen-worker
 #   dishpatch/db-dispatch   password             the dispatch-worker
 #   dishpatch/db-report     password             the sales-report CronJob
-#   dishpatch/config        DISHPATCH_*          the settings Terraform knows (the database's address now; the
-#                                                queues, the cache and the sign-in come in C2 and C3): not secret
+#   dishpatch/cache         password             the api (DISHPATCH_CACHE_PASSWORD): Valkey's auth token (C2)
+#   dishpatch/config        DISHPATCH_*          the settings Terraform knows: the database's and the cache's
+#                                                addresses, the queues' URLs (C2), the sign-in (C3): not secret
 #
 # The setup Job's ExternalSecret takes the five role secrets and names them DISHPATCH_DB_<ROLE>_PASSWORD, as
 # setup.sql reads them; each service's ExternalSecret takes only its own and names it DISHPATCH_DB_PASSWORD.
@@ -96,12 +97,29 @@ resource "aws_secretsmanager_secret_version" "db_role" {
   secret_string_wo_version = var.db_password_version
 }
 
+# ---------- dishpatch/cache: Valkey's auth token, for the api (C2) ----------
+resource "aws_secretsmanager_secret" "cache" {
+  name                    = "${var.project_name}/cache"
+  description             = "Valkey's auth token: the api only"
+  recovery_window_in_days = 0
+}
+
+resource "aws_secretsmanager_secret_version" "cache" {
+  secret_id = aws_secretsmanager_secret.cache.id
+
+  # Write-only here too, even though the token itself is in the state (cache.tf says why): one copy fewer.
+  secret_string_wo = jsonencode({
+    password = random_password.cache.result
+  })
+  secret_string_wo_version = var.cache_password_version # the same number that makes a new token
+}
+
 # ---------- dishpatch/config: the settings from Terraform ----------
-# Not secret, but made here and specific to this build (the database's host name). External Secrets brings them into
+# Not secret, but made here and specific to this build (host names, queue URLs). External Secrets brings them into
 # the pods like the secrets; each ExternalSecret takes only the keys its process needs (phase D).
 resource "aws_secretsmanager_secret" "config" {
   name                    = "${var.project_name}/config"
-  description             = "The services' settings from Terraform (the database's address, TLS)"
+  description             = "The services' settings from Terraform (addresses, queue URLs, TLS)"
   recovery_window_in_days = 0
 }
 
@@ -117,6 +135,19 @@ resource "aws_secretsmanager_secret_version" "config" {
     DISHPATCH_DB_TLS           = "VerifyFull"                        # TLS, the certificate AND the host name checked
     DISHPATCH_DB_TLS_CA_FILE   = local.rds_ca_path                   # the RDS CA bundle, mounted in phase D
     DISHPATCH_DB_MAX_POOL_SIZE = tostring(var.db_pool_size)          # connections per process
+
+    # The cache (cache.tf): the primary endpoint, TLS checked against Amazon's public CAs (the image's own list).
+    DISHPATCH_CACHE_HOST = aws_elasticache_replication_group.cache.primary_endpoint_address
+    DISHPATCH_CACHE_PORT = tostring(aws_elasticache_replication_group.cache.port)
+    DISHPATCH_CACHE_TLS  = "VerifyFull"
+
+    # The queues (queues.tf). A URL holds the account id: that is why it is a setting, never in git.
+    DISHPATCH_QUEUE_KITCHEN_URL      = aws_sqs_queue.this["kitchen"].url
+    DISHPATCH_QUEUE_DISPATCH_URL     = aws_sqs_queue.this["dispatch"].url
+    DISHPATCH_QUEUE_STATUS_URL       = aws_sqs_queue.this["status"].url
+    DISHPATCH_QUEUE_KITCHEN_DLQ_URL  = aws_sqs_queue.dead_letter["kitchen"].url
+    DISHPATCH_QUEUE_DISPATCH_DLQ_URL = aws_sqs_queue.dead_letter["dispatch"].url
+    DISHPATCH_QUEUE_STATUS_DLQ_URL   = aws_sqs_queue.dead_letter["status"].url
 
     # Whose X-Forwarded-For the services believe: the VPC (the Gateway's Envoy pods and, in C3, CloudFront's VPC
     # origin are in it). Narrower than the app's default (every private range).

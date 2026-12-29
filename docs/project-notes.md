@@ -444,3 +444,52 @@ which was applied live. `terraform validate` and the chart's `helm lint` run in 
   but on RDS; Dishpatch's `setup.sql` is tested in CI with an administrator that is not a superuser);
 - `max_connections` of `db.t4g.small`, and the connections of every process under load;
 - Performance Insights' metrics reaching Prometheus (phase E).
+
+---
+
+## Phase C2: the queues, the cache, a role per service
+
+### What was done
+
+In `terraform/app`, next to C1:
+
+- **`queues.tf`**: the three queues of an order (`kitchen`, `dispatch`, `status`), each with its dead-letter queue,
+  as the local stack has them: visibility 30 seconds, 5 receives before a dead letter, encrypted with SQS's own key,
+  dead letters kept 14 days, and only its own queue may send to a dead-letter queue (redrive allow policy).
+- **`cache.tf`**: ElastiCache for Valkey, one `cache.t4g.micro` node in the private subnets, reachable from the nodes
+  only (6379), TLS required, an auth token, no backups (the cache can be rebuilt from the database).
+- **`services.tf`**: one Pod Identity role per service, with only its own queues (the table below), for the
+  ServiceAccounts `api`, `kitchen-worker` and `dispatch-worker` of phase D.
+- **`secrets.tf`**: `dishpatch/cache` (the auth token, for the api), and `dishpatch/config` got the cache's address
+  and the six queue URLs (`DISHPATCH_QUEUE_<NAME>_URL` and `_DLQ_URL`). External Secrets may read the new secret.
+
+### The roles, from the app's list
+
+| Service           | Reads    | Writes           | Depth (`GetQueueAttributes`)            |
+| ----------------- | -------- | ---------------- | --------------------------------------- |
+| `api`             | status   | kitchen          | all three queues and their dead letters |
+| `kitchen-worker`  | kitchen  | dispatch, status | kitchen and its dead letters            |
+| `dispatch-worker` | dispatch | status           | dispatch and its dead letters           |
+| payment, frontend | -        | -                | no role: they call no AWS service       |
+
+"Reads" is receive, delete, change visibility and the queue's attributes; "writes" is send. Exactly the app's
+`docs/before-the-platform.md`, "IAM, one role for each service". The roles are one `for_each` over a small map, so the
+table and the code have the same shape.
+
+### Why: the decisions
+
+| Decision                   | Chosen                                                | Rejected, and why                                                                                                                                   |
+| -------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the dead-letter URLs       | in `dishpatch/config`, for every queue                | left out: the app measures a dead-letter queue's depth only when its URL is set (`_DLQ_URL`); the SLI "nothing is lost" would have no data          |
+| the cache                  | a node (`cache.t4g.micro`), one, no replica           | ElastiCache Serverless: no node to size, but billed by stored data and requests with a minimum; a node's price is simple to estimate and to compare |
+| the cache's auth token     | `random_password`, so in the state (encrypted bucket) | ephemeral, as the database's: the replication group has no write-only argument for the token. Written down as the one exception                     |
+| SQS encryption             | SQS-managed keys                                      | a KMS key: every role would need `kms:Decrypt` and `kms:GenerateDataKey`, and a key costs 1 USD a month, for no gain in a lab                       |
+| the receive wait           | 0 on the queue                                        | a wait on the queue: the services set their own (5 seconds per receive), and the consumer's stop logic counts on it                                 |
+| the ServiceAccounts' names | the services' names (`api`, ...)                      | a `-sa` suffix: in a namespace of its own a ServiceAccount named after its service is enough, and the role's name already says `dishpatch-api`      |
+
+### To check live (phase F)
+
+- the api's live updates across two pods through Valkey with TLS and the token;
+- a message sent while a worker stops arrives without a delay (the app's "to check");
+- the depth metrics of all six queues, the dead letters at 0;
+- that no service can use a queue that is not its own (an `AccessDenied` from a deliberately wrong call).
