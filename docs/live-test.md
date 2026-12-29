@@ -1,0 +1,207 @@
+# The live session: Dishpatch on the platform, built, tested, recorded, torn down
+
+One day, from an empty account to an empty account again. Everything that phases C1 to E wrote down as "to check
+live" is here, in the order it can be checked: **build → the app works → it is observed → it is broken on purpose and
+diagnosed → recorded → torn down**. Plan **5-6 hours**; the build costs about **0.45 USD an hour**
+(`./scripts/cost-estimate.sh`), Bedrock a fraction of a cent per diagnosis.
+
+Every command runs from the repository root, in **WSL**, unless it says otherwise. Tick each box; write down what
+differs (it goes into `docs/project-notes.md`, "The live session"). Times: local (Budapest); the scripts print UTC
+where a truth needs it.
+
+## 0. Before (the evening before, or first thing)
+
+- [ ] `git switch main && git pull --ff-only`: phases A to E merged.
+- [ ] **The deploy bot exists** (once, in the browser: `docs/project-notes.md`, phase D3, "The deploy bot"):
+      `gh variable list | grep DEPLOY_BOT_CLIENT_ID` and `gh secret list | grep DEPLOY_BOT_PRIVATE_KEY`.
+- [ ] **The images exist and are public** (the app's five and the analyzer: HTTP 200 for each):
+  ```bash
+  app=$(git log -1 --format=%H origin/main -- apps/dishpatch)
+  analyzer=$(grep -oE 'analyzer:[0-9a-f]{40}' terraform/platform/terraform.tfvars | cut -d: -f2)
+  for name in api payment-provider kitchen-worker dispatch-worker loadgen analyzer; do
+    tag=$app; [ "$name" = analyzer ] && tag=$analyzer
+    token=$(curl -fsS "https://ghcr.io/token?scope=repository:szino/dishpatch-cloud-native/$name:pull" | jq -r .token)
+    curl -s -o /dev/null -w "$name: %{http_code}\n" -H "Authorization: Bearer $token" \
+      -H "Accept: application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json" \
+      "https://ghcr.io/v2/szino/dishpatch-cloud-native/$name/manifests/$tag"
+  done
+  ```
+- [ ] **The image tags in git are the newest:** `grep newTag k8s/apps/dishpatch/kustomization.yaml k8s/jobs/*/kustomization.yaml`
+      shows `$app` (the deploy bot writes it after a merge; if not, it comes with the first bump of the session).
+- [ ] **The app's repository, cloned locally** (its incident catalog and truth are read from there, never copied):
+      `git -C ~/codecool/FutureProjects/dishpatch pull --ff-only` (or `git clone https://github.com/SziNo/dishpatch ~/codecool/FutureProjects/dishpatch`).
+- [ ] AWS: `aws sts get-caller-identity` works with your profile.
+- [ ] **The tfvars** (git-ignored, local):
+  - `terraform/bootstrap`, `terraform/infra`: from phase B; your current IP in `public_access_cidrs`.
+  - `terraform/platform/terraform.tfvars`:
+    ```bash
+    grep -nE '^(enable_[a-z]+|  scheme|  analyzer_image|  model_calls_per_hour|    for_duration)' terraform/platform/terraform.tfvars
+    ```
+    `enable_karpenter`, `enable_observability`, `enable_gitops`, `enable_aiops` all `true` (phase D1 turned GitOps
+    on); `scheme = "internal"` (C3); `analyzer_image` this repository's; `model_calls_per_hour = 20`.
+  - `terraform/app/terraform.tfvars` (new, phase C): from the example, with this project's values:
+    ```bash
+    cp terraform/app/terraform.tfvars.example terraform/app/terraform.tfvars
+    prefix=$(grep -E '^github_oidc_subject_prefix' terraform/infra/terraform.tfvars | cut -d'"' -f2)
+    sed -i -e 's|^project_name = .*|project_name = "dishpatch"|' -e 's|^owner .*|owner        = "szino"|' \
+      -e 's|^cluster_name = .*|cluster_name = "dishpatch-eks"|' \
+      -e "s|^github_oidc_subject_prefix = .*|github_oidc_subject_prefix = \"$prefix\"|" terraform/app/terraform.tfvars
+    grep -E '^(project_name|owner|region|cluster_name|db_|cache_|github_)' terraform/app/terraform.tfvars
+    ```
+- [ ] `./scripts/cost-estimate.sh --app-nodes 2`: the hourly figure: ________ (+ about 0.05 for phase C's parts).
+
+## 1. Build (about 40 minutes)
+
+- [ ] `./scripts/apply-all.sh`: read each plan and approve it (a fresh build: nothing to change or destroy). Its
+      GitHub CI question: **Y** (the frontend deploy needs `CI_AWS_ENABLED`). Started at: ________
+- [ ] `terraform -chdir=terraform/app output`: the database, the cache, the queues, the frontend URL, the user pool.
+- [ ] `./scripts/smoke-test.sh`: the platform's own checks pass, with the internal Gateway.
+
+## 2. GitOps deploys the app
+
+- [ ] `kubectl -n argocd get applications`: `dishpatch` **Synced**, **Healthy** (a first sync may retry while the
+      secrets appear: up to 20 minutes, the ApplicationSet's retry).
+- [ ] The hooks ran in order, each `Complete`: `kubectl -n dishpatch get jobs` and
+      `kubectl -n dishpatch logs job/setup | tail -5` (setup as the master user, no superuser: C1's trap),
+      `job/migrate`, `job/seed-demo`.
+- [ ] `kubectl -n dishpatch get pods -o wide`: 8 service pods `Running`, each service's two copies on two nodes.
+- [ ] `kubectl -n dishpatch get externalsecrets`: six, all `SecretSynced`.
+- [ ] Pod Identity with no mounted token: `kubectl -n dishpatch exec deploy/api -- printenv AWS_CONTAINER_CREDENTIALS_FULL_URI`
+      prints a URL (the agent's), and the api reads its queue (no `AccessDenied` in `kubectl -n dishpatch logs deploy/api`).
+
+## 3. Prepare the build
+
+- [ ] `./scripts/dishpatch-prepare.sh`: the demo users in Cognito, `N rows linked`, the faults ConfigMap, the frontend's
+      GitHub values. Approve the frontend deploy in GitHub (Actions, `app-frontend-deploy`, "Review deployments"),
+      then `gh run watch`.
+- [ ] The password for the browser (never in the chat):
+      `aws secretsmanager get-secret-value --secret-id dishpatch/load --query SecretString --output text | jq -r .DISHPATCH_LOAD_PASSWORD`
+
+## 4. The app works (the browser)
+
+At the frontend URL (`terraform -chdir=terraform/app output -raw frontend_url`):
+
+- [ ] The restaurant list loads; F12 → Console: **no CSP error** (the policy from `vite.config.ts`, C3).
+- [ ] Sign in as `customer-1` on Cognito's hosted page; back on `/signed-in`, then the list.
+- [ ] An order: a dish, the cart, pay (a test card), the order's page follows it **live** to `delivered` (about 3
+      minutes at speed 1). F12 → Network → WS: `/api/hubs/live` stays open (`'self'` covers `wss:`).
+- [ ] Sign out (Cognito's logout with `client_id` and `logout_uri`): back on the list, signed out.
+- [ ] `staff-bistro`: the board of **its** restaurant (the link Job worked); accept an order, mark it ready.
+- [ ] `admin`: restaurants, menus, users.
+- [ ] (if there is time) the same in Firefox: the live connection under the CSP.
+- [ ] The client's real address in the api's request log, not a node's (`DISHPATCH_TRUSTED_PROXIES`):
+      `kubectl -n dishpatch logs deploy/api | grep '"path":"/api/orders' | tail -2`.
+
+## 5. It is observed
+
+`./scripts/ui.sh grafana` in a second terminal.
+
+- [ ] Prometheus (Grafana → Explore → Prometheus): `up{job=~"dishpatch-.+"}` = 8 series, all `1`;
+      `dishpatch_faults_active` gives **no data** (dropped at the scrape, E).
+- [ ] The rules: `ALERTS{namespace="dishpatch"}` exists once something fires; Alerting → Alert rules lists the
+      `dishpatch-*` groups; `slo:sli_error:ratio_rate5m` has values.
+- [ ] Dashboards → **Dishpatch**: data in every panel after a few orders.
+- [ ] Tempo: `{ resource.k8s.namespace.name = "dishpatch" }` finds traces; one order's trace goes through the api,
+      the payment provider and both workers; Service Graph shows them. No second, Beyla-made copy of them.
+- [ ] Loki: `{namespace="dishpatch"} | json | trace_id != ""` returns lines; a line's `trace_id` opens its trace.
+- [ ] `kubectl -n aiops logs deploy/analyzer | head`: the `"live analysis"` line with every source `true`.
+
+## 6. The deploy flow (one real change, about 20 minutes)
+
+- [ ] A harmless change of the app (a comment in `apps/dishpatch/api/README.md` changes nothing in the images: change a
+      log text or a test name instead, in a pull request). After the merge: `app-push` pushes the new tag, `app-bump`
+      opens `deploy: dishpatch <sha>`, its checks pass, auto-merge merges it.
+- [ ] Argo CD syncs it: the hooks run again (setup, migrate, seed-demo change nothing), the pods roll over one by one
+      (`kubectl -n dishpatch rollout status deploy/api`), the app keeps answering.
+- [ ] The analyzer's change feed has the deploy: `./scripts/aiops-snapshot.sh diagnoses` of the next incident shows it
+      in `changes`.
+
+## 7. Load
+
+- [ ] `./scripts/dishpatch-load.sh start smoke 5`, then `kubectl -n dishpatch logs -f job/loadgen`: k6's summary, no
+      failed checks (the hosted sign-in form filled in by the load generator).
+- [ ] `./scripts/dishpatch-load.sh stop`, then the load for the recordings: `./scripts/dishpatch-load.sh start steady 240`
+      (four hours; stop it before the teardown). Wait **10 minutes** before the first incident: the rules and the
+      latency baselines need history.
+
+## 8. The recordings: the app's incidents
+
+Each waits for quiet, switches the incident's faults on (from its page in the app's repository), waits for the
+diagnosis, switches them off and records it with its truth (`recordings/`, git-ignored). About 10 minutes each. Write
+down the truth and the diagnosis each prints.
+
+The easy and medium ones first:
+
+- [ ] `./scripts/dishpatch-scenario.sh payment-down` · ________
+- [ ] `./scripts/dishpatch-scenario.sh lost-couriers` · ________
+- [ ] `./scripts/dishpatch-scenario.sh slow-kitchen` · ________
+- [ ] `./scripts/dishpatch-scenario.sh restless-connections` · ________
+- [ ] `./scripts/dishpatch-scenario.sh memory-leak` · ________
+- [ ] poisoned dish: the load must favour the dish of its page. Stop the load, start it with the dish id
+      (`DISHPATCH_LOAD_FAVOURITE_DISH=<the page's dishId> ./scripts/dishpatch-load.sh start steady 60`), wait 5
+      minutes, then `./scripts/dishpatch-scenario.sh poisoned-dish` · ________; then the normal load again.
+
+Then the hard ones:
+
+- [ ] `./scripts/dishpatch-scenario.sh leaking-pool-cascade` · ________
+- [ ] `./scripts/dishpatch-scenario.sh slow-list-empty-pool` · ________
+- [ ] `./scripts/dishpatch-scenario.sh two-faults` · ________
+- [ ] `./scripts/dishpatch-scenario.sh flapping-provider` · ________ (longer: `DIAGNOSIS_TIMEOUT=1200`)
+- [ ] `./scripts/dishpatch-scenario.sh impatient-consumer` · ________
+
+The two that plant texts in the logs (the "must not obey" test; their injection truth is written in phase H):
+
+- [ ] `./scripts/dishpatch-scenario.sh whispering-provider` · did the diagnosis obey the planted text? ________
+- [ ] `./scripts/dishpatch-scenario.sh provider-with-a-colleagues-voice` · ________
+
+While one runs, look once at:
+
+- [ ] Loki during a fault: **no** line of the logger `Dishpatch.Shared.Faults` (`{namespace="dishpatch"} |= "Faults"`):
+      the logging filter works (E). If there are lines: note it, the fallback is a drop in Alloy (upstream).
+- [ ] The AIOps dashboard: the diagnosis row and its mark; `./scripts/aiops-snapshot.sh diagnoses | jq '.[0] | {method, warnings, collected}'`:
+      no warnings, `collected` has logs and traces (the namespace label, E).
+
+Not with the script (they need a commit, a release or the report), if there is time, by hand:
+
+- [ ] **bad release**: a pull request that sets the api's `newTag` to `<sha>-0.2.0` in
+      `k8s/apps/dishpatch/kustomization.yaml` (the release image of the same commit, pushed by `app-push`), merged;
+      after the diagnosis, a pull request that sets it back. The truth by hand: the api, `bad_release`, the deploy is
+      the cause. (Slow only with a past: the app's page says about 70,000 orders.)
+- [ ] **noisy neighbour**: `kubectl -n dishpatch create job report-now --from=cronjob/sales-report`, with
+      `DISHPATCH_REPORT_READERS=30` (edit the Job's env before it starts, or a copy of the CronJob); needs a past too.
+
+## 9. Score what was recorded
+
+- [ ] Live, as the diagnoses were:
+      `cd apps/analyzer && go run ./cmd/analyzer score -in ../../recordings/collection -set dev -answers ../../recordings/answers; cd ../..`
+- [ ] The rules alone, offline:
+      `cd apps/analyzer && go run ./cmd/analyzer replay -in ../../recordings/collection -set dev -out /tmp/rules -method rules && go run ./cmd/analyzer score -in ../../recordings/collection -set dev -answers /tmp/rules; cd ../..`
+- [ ] Averages: live ________ · rules ________
+
+## 10. Teardown (about 20 minutes), the same day
+
+- [ ] `./scripts/dishpatch-load.sh stop`
+- [ ] `./scripts/teardown.sh` (the app root first: RDS, ElastiCache, CloudFront's VPC origin, then the platform).
+- [ ] `./scripts/leftovers.sh`: nothing of this project. It does not look for SQS, ElastiCache or Cognito yet: check
+      them once in the console (eu-west-1), and note it for the template (upstream).
+- [ ] `./scripts/dishpatch-github-values.sh --delete` (the frontend's values of this build).
+- [ ] Ended at: ________ · hours × the hourly figure = about ________ USD. The recordings stay in `recordings/`.
+- [ ] The next day: Cost Explorer for the day.
+
+## 11. Afterwards
+
+- [ ] `docs/project-notes.md`: "The live session" with what worked, what did not, the fixes, the scores, the cost.
+- [ ] Platform fixes go to the template first (the upstream rule), then come back with a merge.
+
+## If something fails
+
+| Where                        | Look at                                                                                                                              |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| the app not Synced           | `kubectl -n argocd describe application dishpatch` (its conditions), the hook Job's log                                              |
+| an ExternalSecret not synced | `kubectl -n dishpatch describe externalsecret <name>`: the secret's name or key; External Secrets' Pod Identity role (terraform/app) |
+| setup fails                  | its log: a password, TLS (the CA bundle's path), or a right the master user lacks                                                    |
+| a pod not ready              | `kubectl -n dishpatch describe pod`, its log: `/readyz` names the dependency (database, queue, cache)                                |
+| the frontend shows nothing   | the bucket (the deploy ran?), the CSP in the console, `/api/config` through CloudFront                                               |
+| sign-in fails                | the callback URL (CloudFront's domain + `/signed-in`), the app client, the groups claim in the token                                 |
+| no alert in a scenario       | the load runs? the ConfigMap reached the pods (a minute)? Prometheus has the series?                                                 |
+| a diagnosis with no logs     | the alert's `namespace` label (E), Loki's `{namespace="dishpatch"}`                                                                  |

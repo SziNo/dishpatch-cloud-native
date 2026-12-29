@@ -5,28 +5,33 @@ Kustomize reads files only inside k8s/apps/dishpatch, and a PrometheusRule canno
 things live there twice. Each copy has one source, in the app:
 
   k8s/apps/dishpatch/setup/setup.sql              == apps/dishpatch/db/setup.sql
-  k8s/apps/dishpatch/prometheusrule-app.yaml      spec.groups == apps/dishpatch/alerts/rules.yaml
+  k8s/apps/dishpatch/prometheusrule-app.yaml      spec.groups == apps/dishpatch/alerts/rules.yaml, every alert with the
+                                                  label namespace: dishpatch added (phase E: the analyzer needs it)
   k8s/apps/dishpatch/prometheusrule-slo.yaml      spec.groups == apps/dishpatch/alerts/slo-rules.yaml (Sloth's)
   the postgres image of every psql Job            == the one in apps/dishpatch/compose.yaml
 
-The rule files are wrapped as text, not parsed: the copy keeps the source's lines exactly, indented under spec.
+Sloth's file is wrapped as text: the copy keeps its lines exactly, indented under spec. The app's alerts are parsed
+and written again (PyYAML), because each alert gets one more label: the app's rules aggregate the namespace away
+(sum by job), and the analyzer reads the logs and traces of the namespaces an alert names, so without it an alert of
+the app would come with no logs at all (docs/project-notes.md, phase E).
 
-    python3 -I .github/scripts/check-dishpatch-k8s.py           # check (CI)
-    python3 -I .github/scripts/check-dishpatch-k8s.py --write   # write the copies again from their sources
+    python3 .github/scripts/check-dishpatch-k8s.py           # check (CI); needs PyYAML
+    python3 .github/scripts/check-dishpatch-k8s.py --write   # write the copies again from their sources
 """
+import copy
 import re
 import sys
 from pathlib import Path
 
+import yaml
+
 APP = Path("apps/dishpatch")
 K8S = Path("k8s/apps/dishpatch")
 
+NAMESPACE = "dishpatch"
+APP_RULES = (APP / "alerts/rules.yaml", K8S / "prometheusrule-app.yaml")
+
 RULES = {
-    "prometheusrule-app.yaml": (
-        APP / "alerts/rules.yaml",
-        "dishpatch-app",
-        "The app's own alerts (apps/dishpatch/alerts/rules.yaml): symptoms only, nothing about the faults.",
-    ),
     "prometheusrule-slo.yaml": (
         APP / "alerts/slo-rules.yaml",
         "dishpatch-slo",
@@ -53,6 +58,47 @@ def wrap(source: Path, name: str, what: str) -> str:
     )
 
 
+class _Literal(str):
+    """A string written as a block (|): the rules' expressions keep their lines."""
+
+
+yaml.SafeDumper.add_representer(_Literal, lambda dumper, value: dumper.represent_scalar("tag:yaml.org,2002:str", value, style="|"))
+
+
+def _blocks(value):
+    if isinstance(value, dict):
+        return {key: _blocks(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_blocks(item) for item in value]
+    if isinstance(value, str) and "\n" in value:
+        return _Literal(value)
+    return value
+
+
+def app_groups() -> list:
+    """The app's rule groups, every alert with namespace: dishpatch (a copy: the source's anchors share dicts)."""
+    groups = copy.deepcopy(yaml.safe_load(APP_RULES[0].read_text(encoding="utf-8"))["groups"])
+    for group in groups:
+        for rule in group["rules"]:
+            if "alert" in rule:
+                rule["labels"] = {**rule.get("labels", {}), "namespace": NAMESPACE}
+    return groups
+
+
+def app_rule_file() -> str:
+    body = yaml.safe_dump({"groups": _blocks(app_groups())}, sort_keys=False, width=1000, allow_unicode=True)
+    return (
+        "# The app's own alerts (apps/dishpatch/alerts/rules.yaml): symptoms only, nothing about the faults. Every alert\n"
+        "# has one more label than in the source, namespace: dishpatch (the analyzer collects by namespace).\n"
+        f"# GENERATED from {APP_RULES[0]} by .github/scripts/check-dishpatch-k8s.py --write: do not edit here.\n"
+        "apiVersion: monitoring.coreos.com/v1\n"
+        "kind: PrometheusRule\n"
+        "metadata:\n"
+        "  name: dishpatch-app\n"
+        "spec:\n" + "".join(("  " + line) if line else line for line in body.splitlines(keepends=True))
+    )
+
+
 def postgres_image(text: str) -> str | None:
     match = re.search(r"image:\s*(postgres:\S+)", text)
     return match.group(1) if match else None
@@ -67,6 +113,11 @@ def main() -> int:
         sql_copy.write_text(sql_source.read_text(encoding="utf-8"), encoding="utf-8")
     elif sql_copy.read_text(encoding="utf-8") != sql_source.read_text(encoding="utf-8"):
         problems.append(f"{sql_copy} differs from {sql_source}")
+
+    if write:
+        APP_RULES[1].write_text(app_rule_file(), encoding="utf-8")
+    elif yaml.safe_load(APP_RULES[1].read_text(encoding="utf-8"))["spec"]["groups"] != app_groups():
+        problems.append(f"{APP_RULES[1]} is not {APP_RULES[0]} with the namespace label (run with --write)")
 
     for file, (source, name, what) in RULES.items():
         expected = wrap(source, name, what)

@@ -8,6 +8,8 @@
 #         ./scripts/dishpatch-load.sh status
 # Profiles: smoke, steady, day (a whole day in DISHPATCH_LOAD_DAY_MINUTES, default an hour), ... (the README).
 # The demo users must exist first: ./scripts/dishpatch-prepare.sh.
+# DISHPATCH_LOAD_FAVOURITE_DISH=<dish id> before start: one order in five is for that dish (the incident
+# "poisoned dish" wants it: its page in the app's repository names the dish).
 # ==========================================================================================
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
@@ -27,6 +29,7 @@ case "${1:-}" in
       --from-literal=DISHPATCH_LOAD_PROFILE="$profile" \
       --from-literal=DISHPATCH_LOAD_MINUTES="$minutes" \
       --from-literal=DISHPATCH_LOAD_FACTOR="$factor" \
+      ${DISHPATCH_LOAD_FAVOURITE_DISH:+--from-literal=DISHPATCH_LOAD_FAVOURITE_DISH="$DISHPATCH_LOAD_FAVOURITE_DISH"} \
       --dry-run=client -o yaml | kubectl apply -f - > /dev/null
     kubectl apply -k "$REPO_ROOT/k8s/jobs/loadgen" > /dev/null
     info "started: kubectl -n $NS logs -f job/loadgen   (k6's summary comes at the end)"

@@ -357,3 +357,38 @@ never run, and the ruleset would never let it merge. The GitHub App's token is a
 request runs the checks like any other, and auto-merge finishes it.
 
 </details>
+
+## Phase E: the AIOps layer on the app
+
+**E.1** Why does every app alert get a `namespace` label that the app's own rules do not have?
+
+<details><summary>Answer</summary>
+
+The app's rules add up their series by job and route, so the namespace label is gone from the result. The analyzer
+decides where to look by the alerts: it asks Loki and Tempo for the namespaces they name. An alert without a
+namespace would come with no logs at all, and the analyzer would judge from metrics alone. The copy of the rules gets
+the label; the app's source stays as it is.
+
+</details>
+
+**E.2** The faults' metric and log lines are hidden from the analyzer. Why not simply tell the analyzer to ignore
+them?
+
+<details><summary>Answer</summary>
+
+Because they are the answer key: a line saying "fault kitchen.slow is on" names the cause outright. If they are
+stored, one query that forgets the exclusion is enough to leak them, and the recordings would measure nothing.
+Never storing them (the metric dropped at the scrape, the log lines not written) leaves nothing to forget.
+
+</details>
+
+**E.3** Why can the platform's `aiops-scenario.sh` not break a Dishpatch Deployment, when it could break the demo's?
+
+<details><summary>Answer</summary>
+
+The demo ran without Argo CD. Dishpatch is deployed by Argo CD with self-heal: a Deployment changed by hand is put
+back to what git says within seconds, so the scenario's new image or setting would vanish before an alert fires. The
+app's faults come through a ConfigMap that is outside git, so they stay until the script switches them off. A deploy
+scenario on Dishpatch has to be a commit, as a real deploy is.
+
+</details>
