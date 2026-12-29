@@ -222,6 +222,26 @@ The four app jobs run on GitHub's runners in this pull request: the same command
 first run here is the check that nothing was lost in the move. Not required yet (the ruleset learns them in phase B),
 but the pull request waits for them all the same.
 
+### A test that failed once: `A_stopping_worker_does_not_take_back_what_it_gives_back`
+
+**When:** phase B's pull request (#7), a change of documents only. The same code was green in phase A's pull request,
+on main after it, and in the app's repository. A rerun of the failed job was green (4m54s).
+
+**What failed:** not the assertion the test is about (`tries 1, 1, 1; dead letters 0`, line 211) but an earlier wait,
+line 199: after a stop, the next worker did not receive the order within 30 seconds (`It did not happen in 30
+seconds.`, the test took 51.7 s). No order was lost: the test never reached the dead-letter check.
+
+**What it may be:** the queue's visibility timeout is also 30 seconds. If a stopping worker, in a rare moment, did not
+give the message back at once, the message would become visible again only when the timeout ends, just when the
+test's wait gives up. The log does not say which of the three stops it was, so this is a guess, not a finding.
+
+**What it would mean in production:** an order would start in the kitchen up to 30 seconds late during a rollout. No
+order lost, no double step.
+
+**Decided:** a rerun, and a note here. If it fails again, it gets its own pull request in `apps/dishpatch`: first a
+way to see which stop it was (the test prints the stop number and the time of each give-back), then the repair. It is
+also the kind of behaviour phase G records on purpose (a rollout during load).
+
 ---
 
 ## Phase B: the settings, the repository, the cost
