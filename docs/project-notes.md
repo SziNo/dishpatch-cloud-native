@@ -675,3 +675,47 @@ ExternalSecrets and the HTTPRoute are checked by CI's CRD schemas (`helm-charts`
 - the setup Job as the master user on RDS, migrate and seed-demo, in that order, on the first sync;
 - two copies of each service on two different nodes from the first sync (`minDomains: 2`);
 - a fault switched on reaches the pods within a minute through the optional ConfigMap.
+
+---
+
+## Phase D2: the app's metrics, alerts, SLOs and dashboard
+
+### What was done
+
+In `k8s/apps/dishpatch`, next to D1:
+
+- **`podmonitor.yaml`**: Prometheus scrapes the four services' `/metrics` on the management port every 15 seconds.
+  The `job` label is made from the pod's name (`dishpatch-api`, `dishpatch-kitchen-worker`, ...), because the app's
+  rules expect it (the default would be `dishpatch/dishpatch`).
+- **`prometheusrule-app.yaml`**: the app's own alerts, `apps/dishpatch/alerts/rules.yaml` wrapped in a
+  PrometheusRule. **`prometheusrule-slo.yaml`**: the SLOs' recording rules, Sloth's `slo-rules.yaml` wrapped the
+  same way. Both are copies, generated.
+- **`prometheusrule-platform.yaml`**: `PodEvicted`, the one rule of the app's "only the platform can have" list that
+  the platform did not have yet (a stuck rollout and a lost node are kube-prometheus-stack's defaults; restarts and
+  OOM kills are the AIOps layer's).
+- **`dashboards/dishpatch.json`**: a Grafana dashboard as a ConfigMap (the platform's Grafana loads it from any
+  namespace): orders, the API (rate, 5xx, p95 by route), payments, the queues and the dead letters, the outbox,
+  database connections, memory, and the warnings and errors from Loki, without the faults' own log lines.
+- **`.github/scripts/check-dishpatch-k8s.py`**, a new step of `app-lint`: the copies in `k8s/apps/dishpatch` must be
+  what their sources say (`setup.sql`, the two rule files, the postgres image of the setup Job). `--write` makes them
+  again from the sources.
+
+### Why: the decisions
+
+| Decision                    | Chosen                         | Rejected, and why                                                                                                                               |
+| --------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| the rule copies             | wrapped as text, checked in CI | parsed and dumped as YAML: the copy would differ from the source in form (Sloth's style), and the check would need a YAML library on the runner |
+| the job label               | relabelled from the pod's name | one PodMonitor per service with a fixed `jobLabel`: four files for one rule                                                                     |
+| the rules' limits           | the app's own, unchanged       | tuned now: the app says its limits fit the local stack and the platform measures its own; that is phase H's work, with the recordings           |
+| the faults in the dashboard | their log lines left out       | everything: the dashboard is for people, but the analyzer may read the same queries, and the faults are the truth of the recordings             |
+
+### Checked before the pull request
+
+`kustomize build` renders 33 objects, `kubeconform` finds the Kubernetes ones valid; the wrapped rules parse to
+exactly the source's groups (5 and 18), and `promtool` accepts the platform rule; `actionlint` on `app-ci.yml`.
+
+### To check live
+
+- every service's metrics in Prometheus with the right `job` (`up{job=~"dishpatch-.+"}` = 8);
+- the app's rules loaded (Prometheus, Status, Rules) and the SLO recording rules with values;
+- the dashboard in Grafana with data in every panel.

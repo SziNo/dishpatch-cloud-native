@@ -1,0 +1,25 @@
+# Prometheus scrapes the four services' /metrics on the management port (8081, named "management"). A PodMonitor,
+# not a ServiceMonitor: the management port has no Service on purpose, so nothing but the kubelet and Prometheus
+# reaches it. The platform's Prometheus selects every PodMonitor of every namespace: no special label needed.
+#
+# The app's rules expect `job` to be the service's name (dishpatch-api, dishpatch-kitchen-worker, ...): the default
+# would be "dishpatch/dishpatch", so the job is made from the pod's name label. `instance` stays the pod's address,
+# which the rules also use.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: dishpatch
+spec:
+  selector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [api, kitchen-worker, dispatch-worker, payment-provider]
+  podMetricsEndpoints:
+    - port: management
+      path: /metrics
+      interval: 15s # the app's local stack scrapes every 15 s: its rules' 2-minute windows are written for that
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+          targetLabel: job
+          replacement: dishpatch-$1

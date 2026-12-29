@@ -1,0 +1,27 @@
+# What only the platform can see (the app's list, "Rules that only the platform can have"), for the app's pods.
+# Two of the three are already rules of the platform, for every namespace, so they are not repeated here:
+#   a rollout that does not finish   KubeDeploymentRolloutStuck (kube-prometheus-stack's default rules)
+#   a lost node                      KubeNodeNotReady (the same)
+#   a container that restarts or is OOM-killed: AIOpsContainerRestarting, AIOpsContainerOOMKilled (the AIOps layer)
+# The third one is not: an evicted pod. Like the app's rules, it speaks of the symptom and its place only.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: dishpatch-platform
+spec:
+  groups:
+    - name: dishpatch-platform
+      rules:
+        # A pod of the app evicted by the kubelet (its node short of memory or disk: the app's incident "evicted for
+        # its logs"). The label service is made from the pod's name, as in the app's rules.
+        - alert: PodEvicted
+          expr: |
+            label_replace(
+              max by (namespace, pod) (kube_pod_status_reason{namespace="dishpatch", reason="Evicted"}) > 0,
+              "service", "dishpatch-$1", "pod", "(api|kitchen-worker|dispatch-worker|payment-provider)-.+"
+            )
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The pod {{ $labels.pod }} was evicted"

@@ -301,3 +301,25 @@ it is made by an ExternalSecret in wave -4, which is a normal resource of the Sy
 are kept, so the ExternalSecrets come first, then setup, migrate and seed-demo, then the services.
 
 </details>
+
+## Phase D2: metrics, alerts, SLOs, dashboard
+
+**D2.1** Why does the PodMonitor rewrite the `job` label?
+
+<details><summary>Answer</summary>
+
+The app's alert and SLO rules select their series with `job="dishpatch-api"` and similar. The Prometheus operator
+names a PodMonitor's job `<namespace>/<name>` by default, so every rule would silently match nothing, and a silent rule
+looks like a healthy system. The relabelling makes the job `dishpatch-` plus the pod's name label.
+
+</details>
+
+**D2.2** The rule files live twice. What keeps the copy from drifting?
+
+<details><summary>Answer</summary>
+
+`check-dishpatch-k8s.py` in `app-lint`: it wraps the source again and compares it with the copy, line by line, in
+every pull request. A change of the app's rules without `--write` fails the check; so does an edit of the copy. The
+same script checks the copy of `setup.sql` and that the setup Job's postgres image is the one in `compose.yaml`.
+
+</details>
