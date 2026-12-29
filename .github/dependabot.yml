@@ -98,7 +98,10 @@ updates:
   #     (scripts/browser-check.sh runs the npm package's tests in that image).
 
   # The NuGet packages (Directory.Packages.props, central versions; the packages.lock.json files) and the dotnet-ef
-  # tool (.config/dotnet-tools.json)
+  # tool (.config/dotnet-tools.json).
+  # Dependabot rewrites only the lock files of the projects that use a package directly, not of the test projects that
+  # get it through a project reference: CI restores in locked mode and fails with NU1004. Such a pull request needs one
+  # commit by hand: cd apps/dishpatch && dotnet restore Dishpatch.slnx --force-evaluate (docs/project-notes.md).
   - package-ecosystem: nuget
     directory: /apps/dishpatch
     schedule:
@@ -108,6 +111,11 @@ updates:
       timezone: Europe/Budapest
     cooldown:
       default-days: 7
+    ignore:
+      # The app is on .NET 10 (LTS): the Microsoft and EF Core packages, Npgsql and dotnet-ef follow the runtime's
+      # major version, and a new major is a move to a new .NET (the SDK, the images, every package at once). By hand.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       dishpatch-nuget:
         patterns: ["*"]
@@ -126,6 +134,15 @@ updates:
       default-days: 7
     ignore:
       - dependency-name: "@playwright/test" # by hand, with the playwright image (above)
+      # Majors that follow something else, by hand with it: the SignalR client follows the server (.NET 10), the Node
+      # types follow the Node version of CI and the images (24), and TypeScript 7 is a new compiler that vue-tsc and
+      # the ESLint plugin must support first.
+      - dependency-name: "@microsoft/signalr"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
     groups:
       dishpatch-npm:
         patterns: ["*"]

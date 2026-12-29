@@ -6,6 +6,8 @@
 apps/dishpatch/**/packages.lock.json
 # Written by Sloth.
 apps/dishpatch/alerts/slo-rules.yaml
+# Written by dotnet and by Dependabot (the tool manifest), in their own style.
+apps/dishpatch/.config/dotnet-tools.json
 # Made by a test, which also compares it byte for byte.
 apps/dishpatch/keycloak/dishpatch-realm.json
 apps/dishpatch/api/openapi.json

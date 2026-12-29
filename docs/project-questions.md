@@ -96,6 +96,19 @@ that read these files come with them.
 
 </details>
 
+**A.6** Dependabot's NuGet pull request failed with NU1004 in the test projects only. Why there, and why is it fixed
+by hand?
+
+<details><summary>Answer</summary>
+
+Dependabot rewrote the lock files of the projects that use the updated packages directly. The test projects get the
+same packages through a project reference, so their lock files changed too, but Dependabot did not rewrite them. CI
+restores in locked mode, which refuses any difference between a lock file and what the restore would choose: NU1004.
+One `dotnet restore --force-evaluate` on the branch rewrites them all. Doing it in a workflow would need a token that
+can push to Dependabot's branches, a bigger risk than one manual commit a week.
+
+</details>
+
 ## Phase B: the settings
 
 **B.1** The `sed` replaced `aiops-platform-template` before `aiops-platform`. What would the other order have done?

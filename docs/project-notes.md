@@ -261,6 +261,43 @@ proxy (the second receiver would not surely be asking at the stop, which is what
 needs a give-up and a message within the same second; if this test ever fails again, the next step is to make that
 message visible again at once (`ChangeMessageVisibility` to 0).
 
+### Dependabot's first round
+
+Right after phase A, Dependabot opened three pull requests, one per group:
+
+| Pull request | What                                                                    | Decided                                                        |
+| ------------ | ----------------------------------------------------------------------- | -------------------------------------------------------------- |
+| #4 compose   | `valkey/valkey` 9.0.9 → 9.2.2 (the local stack only)                    | merged, all checks green                                       |
+| #5 npm       | `@microsoft/signalr` 10 → 11, `@types/node` 24 → 26, `typescript` 5 → 7 | closed: three majors, each tied to something else (below)      |
+| #6 NuGet     | `dotnet-ef` 10 → 11 and three more packages                             | closed: majors of .NET 11 on a .NET 10 app, and NU1004 (below) |
+
+**What #6 showed, three things:**
+
+1. **A new .NET in a package update.** The Microsoft and EF Core packages, Npgsql and `dotnet-ef` follow the runtime's
+   major version. Version 11 packages on the .NET 10 images would mean a move to .NET 11 done by Dependabot, one
+   ecosystem at a time. Now majors of every NuGet package are ignored: a new .NET is a decision, with the SDK, the
+   images and the packages in one pull request.
+2. **NU1004: lock files Dependabot does not update.** It rewrote the lock files of the projects that use a package
+   directly, but not those of the test projects that get it through a project reference. CI restores in locked mode
+   (`RestoreLockedMode` with `CI=true`, `Directory.Build.props`), so the restore failed in every test project. This is
+   a limit of Dependabot, not of the app. A NuGet pull request therefore needs one commit by hand, from its branch:
+
+   ```bash
+   gh pr checkout <number>
+   cd apps/dishpatch && dotnet restore Dishpatch.slnx --force-evaluate && cd ../..
+   git add apps/dishpatch && git commit -m "dishpatch: the lock files of the test projects" && git push
+   ```
+
+   It needs the .NET SDK of `global.json` locally. A workflow that does it on Dependabot's branches would need a
+   token that can push: not worth it for a weekly pull request.
+
+3. **Prettier and the tool manifest.** Dependabot writes `.config/dotnet-tools.json` in its own style, and the
+   Prettier check failed on it. The file is written by tools (dotnet, Dependabot), so it is in `.prettierignore` now.
+
+**The npm majors, by hand with what they follow:** the SignalR client follows the server (.NET 10); the Node types
+follow the Node version of CI and the images (24); TypeScript 7 is a new compiler (written in Go), and `vue-tsc` and
+the ESLint plugin must support it first. Their minor and patch updates still come.
+
 ---
 
 ## Phase B: the settings, the repository, the cost
