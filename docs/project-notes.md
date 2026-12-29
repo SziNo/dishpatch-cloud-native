@@ -222,6 +222,45 @@ The four app jobs run on GitHub's runners in this pull request: the same command
 first run here is the check that nothing was lost in the move. Not required yet (the ruleset learns them in phase B),
 but the pull request waits for them all the same.
 
+### A test that failed twice: the test's helper, not the worker
+
+`KitchenTests.A_stopping_worker_does_not_take_back_what_it_gives_back` proves a real repair of the app (a stopping
+worker gave a message back and took it again at once, so one stop cost two of the five tries). Here it failed twice,
+in two pull requests that changed documents only, and passed on a rerun in between.
+
+| Run                        | Where it stopped                              | What it said                                |
+| -------------------------- | --------------------------------------------- | ------------------------------------------- |
+| phase B (#7)               | line 199, the wait for the worker to postpone | `It did not happen in 30 seconds.` (51.7 s) |
+| phase B, rerun             | passed                                        |                                             |
+| this note's first try (#8) | line 200, `Assert.Equal(1, queue.Open)`       | `Expected: 1, Actual: 5` (56.9 s)           |
+
+Neither reached the check the test is about (`tries 1, 1, 1; dead letters 0`): no run showed a lost order.
+
+**The cause: abandoned receives that kept running in `OpenReceives`.** The test puts a small proxy
+(`shared/tests/Dishpatch.Testing/OpenReceives.cs`) between the worker and the SQS emulator. It keeps every receive open
+until a message comes, so the second receiver of a stopping worker is surely still asking at the right moment. But the
+worker's SQS client waits only 10 seconds for an answer (`Queues.cs`, `Timeout`), then gives up and asks again. The
+proxy did not notice: its loop went on asking the emulator, with nobody waiting for the answer.
+
+- Each abandoned loop still counted as an open receive: **5 instead of 1** at line 200.
+- An abandoned loop could take the order from the emulator for nobody. The order then stayed hidden for the queue's
+  visibility timeout, **30 seconds**: exactly the wait at line 199 that ran out.
+
+It needs a receive held for more than 10 seconds before the stop, so it shows only on a slow runner: the app's
+repository and the first runs here were fast enough.
+
+**The repair, in the helper only:** a receive the worker has given up on (`RequestAborted`) stops counting at once,
+and its loop ends after the emulator's next answer (at most one second). The worker's code is unchanged: in
+production a receive waits five seconds at most, well under the client's ten.
+
+**Not chosen:** a longer client timeout in the worker (it would change the product for a test), a shorter hold in the
+proxy (the second receiver would not surely be asking at the stop, which is what the test needs), retrying the test
+(it hid two different symptoms of one mistake).
+
+**Left:** at most one second after the worker gives up, the old loop may still take one message for nobody. That
+needs a give-up and a message within the same second; if this test ever fails again, the next step is to make that
+message visible again at once (`ChangeMessageVisibility` to 0).
+
 ---
 
 ## Phase B: the settings, the repository, the cost

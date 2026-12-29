@@ -74,7 +74,21 @@ public sealed class OpenReceives : IAsyncDisposable
     {
         var request = JsonNode.Parse(body)!;
         request["WaitTimeSeconds"] = 1;
+
+        // A receive the service has given up on (its SQS client waits 10 seconds, then asks again) is not open any more:
+        // it stops counting at once, and its loop ends after the emulator's next answer. Left running, it counted as
+        // open, and it took the next message for nobody, which then stayed hidden for the visibility timeout (30 s).
+        var counted = 1;
+        void Uncount()
+        {
+            if (Interlocked.Exchange(ref counted, 0) == 1)
+            {
+                Interlocked.Decrement(ref _open);
+            }
+        }
+
         Interlocked.Increment(ref _open);
+        using var givenUp = context.RequestAborted.Register(Uncount);
         try
         {
             while (true)
@@ -87,7 +101,7 @@ public sealed class OpenReceives : IAsyncDisposable
                     return answer;
                 }
 
-                if (answer.Item1 != 200 || DateTime.UtcNow.Ticks >= Volatile.Read(ref _end))
+                if (answer.Item1 != 200 || DateTime.UtcNow.Ticks >= Volatile.Read(ref _end) || context.RequestAborted.IsCancellationRequested)
                 {
                     return answer;
                 }
@@ -95,7 +109,7 @@ public sealed class OpenReceives : IAsyncDisposable
         }
         finally
         {
-            Interlocked.Decrement(ref _open);
+            Uncount();
         }
     }
 
