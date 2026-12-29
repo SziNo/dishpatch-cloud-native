@@ -1,0 +1,12 @@
+# The load generator: not deployed by Argo CD (it would keep it running), applied by scripts/dishpatch-load.sh.
+# In the app's namespace. Its image gets the same tag as the app's (app-ci's app-bump writes it here too).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: dishpatch
+resources:
+  - externalsecret.yaml
+  - job.yaml
+images:
+  - name: loadgen
+    newName: ghcr.io/szino/dishpatch-cloud-native/loadgen
+    newTag: 23832b0c3187b08ce1ed94b5284354167d72ae86

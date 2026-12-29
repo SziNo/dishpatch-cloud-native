@@ -719,3 +719,80 @@ exactly the source's groups (5 and 18), and `promtool` accepts the platform rule
 - every service's metrics in Prometheus with the right `job` (`up{job=~"dishpatch-.+"}` = 8);
 - the app's rules loaded (Prometheus, Status, Rules) and the SLO recording rules with values;
 - the dashboard in Grafana with data in every panel.
+
+---
+
+## Phase D3: the deploy, the demo users, the load
+
+### What was done
+
+- **`app-ci.yml`, a new job `app-bump`**: after `app-push`, the deploy bot (a GitHub App) opens a pull request that
+  writes the images' tag into `k8s/apps/dishpatch/kustomization.yaml` and `k8s/jobs/*/kustomization.yaml`, and turns
+  on auto-merge. The required checks run on it, the ruleset merges it, Argo CD deploys it. The bot's pull request
+  changes only `k8s/`, so the next `app-push` finds the images there and `app-bump` finds the tag unchanged: no loop.
+  Off until the bot exists (`DEPLOY_BOT_CLIENT_ID`). Taken over from Timeledger's `deploy-api.yml`, where it ran live.
+- **`app-frontend-deploy.yml`**: the Vue build to S3 (Vite's `assets/` cached for a year, the rest `no-cache`) and a
+  CloudFront invalidation, in the `production` environment (my approval), with the frontend role of C3. Off until
+  `CI_AWS_ENABLED`.
+- **`k8s/jobs/link-demo-users`**: a one-off Job (psql as the owner) that gives the demo users' rows the `sub` of their
+  Cognito accounts. seed-demo writes Keycloak's `sub`; Cognito makes its own and it cannot be chosen.
+- **`k8s/jobs/loadgen`**: the simulated customers as a Job, through CloudFront and Cognito's sign-in page, with their
+  ExternalSecret (the address, the redirect, the password).
+- **`scripts/dishpatch-prepare.sh`**: once per build, after the first sync: the demo users in Cognito (the realm
+  file's names and groups, the password of `dishpatch/load`, never printed), the link Job, the empty faults
+  ConfigMap, the frontend's GitHub values and its first deploy.
+- **`scripts/dishpatch-github-values.sh`**: the frontend deploy's values from `terraform/app`'s outputs into the
+  `production` environment (`--delete` removes them). A separate script, so the template's `github-ci-secrets.sh`
+  stays as it is (Timeledger extended that file instead).
+- **`scripts/dishpatch-load.sh`**: `start [profile] [minutes] [factor]`, `stop`, `status`.
+- `app-lint` shellchecks the project's scripts too, and the copy check covers the second psql Job's image.
+
+### The deploy bot, step by step (once, in the browser: only I can do this)
+
+1. The pre-filled form:
+   <https://github.com/settings/apps/new?name=szino-dp-deploy-bot&description=Writes+the+new+image+tag+into+dishpatch-cloud-native+(app-ci.yml,+app-bump)&url=https%3A%2F%2Fgithub.com%2FSziNo%2Fdishpatch-cloud-native&public=false&webhook_active=false&contents=write&pull_requests=write&metadata=read>.
+   It sets the name, the homepage, **Webhook: Active off**, and the two rights; check them before creating.
+2. Repository permissions: **Contents: Read and write**, **Pull requests: Read and write** (Metadata read-only comes
+   with them). Nothing else. "Only on this account".
+3. Create; on the App's page: **Generate a private key** (a `.pem` file is downloaded), note the **Client ID**.
+4. **Install App** → only select repositories → `dishpatch-cloud-native`.
+5. In the terminal, the client id into a variable, the key into a secret, the file deleted (the key is never shown):
+
+```bash
+gh variable set DEPLOY_BOT_CLIENT_ID --body "<the Client ID>"
+gh secret set DEPLOY_BOT_PRIVATE_KEY < /mnt/c/Users/gembird/Downloads/szino-dp-deploy-bot.*.private-key.pem
+rm /mnt/c/Users/gembird/Downloads/szino-dp-deploy-bot.*.private-key.pem
+```
+
+### Why: the decisions
+
+| Decision                     | Chosen                                               | Rejected, and why                                                                                                                                |
+| ---------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| the deploy's trigger         | a job in `app-ci`, after `app-push`                  | a workflow of its own, as in Timeledger: the images are already built and pushed by `app-push`; a second build of the same commit would be waste |
+| the demo users' `sub`        | Cognito's, written into the rows by a Job            | changing the app to find users by name: the app links by `sub`, as an OpenID Connect app should; the lab adapts, not the app                     |
+| the users' password          | one generated password in a secret, the same for all | one each: the load generator signs in as five customers with one setting (`DISHPATCH_LOAD_PASSWORD`), as locally                                 |
+| the load                     | a Job started by a script                            | a Deployment in Argo CD: it would run for ever and be in the change feed; a scenario's load starts and stops with the scenario                   |
+| the frontend's GitHub values | a script of this project                             | a change to the template's `github-ci-secrets.sh`: it is not a list to append to, and the template must stay mergeable                           |
+
+### Checked before the pull request
+
+`actionlint` and `zizmor` (offline) on both workflows: no findings. `shellcheck -x` on the three scripts.
+`kustomize build` + `kubeconform` on both one-off folders. The copy check passes.
+
+CI's `workflow-lint` still failed on the first push: its zizmor (newer, online) flags `secrets-outside-env` on the
+deploy bot's key, which my local zizmor shows only with `--persona auditor`. The key stays a repository secret, as
+`terraform-pr.yml`'s secrets do, with the same inline `zizmor: ignore` and the reason next to it: `app-bump` runs only
+after a push to main, and the key can do no more than the App may. Lesson: run zizmor locally with
+`--persona auditor` too.
+
+The real failure was `app-lint`'s shellcheck: three `A && B || C` lines in my scripts (SC2015, only "info", but
+shellcheck fails on any finding). They are plain `if`s now. My local shellcheck (0.11.0) stays quiet on them, the
+runner's older one (0.9.0, Ubuntu 24.04) does not: the same tool, two versions, two answers. Writing plain `if`s
+satisfies both.
+
+### To check live
+
+- the bot's first pull request: the checks, auto-merge, Argo CD's sync of the new tag;
+- the frontend deploy: the upload, the invalidation, the page under CloudFront with the CSP;
+- `dishpatch-prepare.sh` end to end: a staff user sees the board of their restaurant;
+- a load run (`smoke`, then `steady`) with orders delivered.

@@ -1,0 +1,7 @@
+# A one-off Job, not deployed by Argo CD: scripts/dishpatch-prepare.sh applies it (kubectl apply -k) after the app's
+# first sync. In the app's namespace.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: dishpatch
+resources:
+  - job.yaml

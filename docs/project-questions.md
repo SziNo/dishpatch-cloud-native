@@ -323,3 +323,37 @@ every pull request. A change of the app's rules without `--write` fails the chec
 same script checks the copy of `setup.sql` and that the setup Job's postgres image is the one in `compose.yaml`.
 
 </details>
+
+## Phase D3: the deploy, the demo users, the load
+
+**D3.1** The bot's pull request is merged, and `app-ci` runs on main again. Why does that not start an endless loop
+of deploy pull requests?
+
+<details><summary>Answer</summary>
+
+The bot changes only `k8s/`. On main, `app-push` takes the last commit that changed `apps/dishpatch`, which is the
+same as before, finds its images in GHCR and pushes nothing; `app-bump` then writes the same tag, sees no change in
+git and stops. A new deploy pull request needs a new change of the app.
+
+</details>
+
+**D3.2** Why does the lab need a Job to link the demo users, when locally it just works?
+
+<details><summary>Answer</summary>
+
+Locally, Keycloak's realm file gives each demo user a fixed `sub`, the same that seed-demo writes into the users
+table, so staff-bistro's row with its restaurant matches the token. Cognito makes its own `sub` and it cannot be set.
+The prepare script reads each new account's `sub` and the Job updates the matching row, so the staff keep their
+restaurants and the app still links people by `sub`, as an OpenID Connect app should.
+
+</details>
+
+**D3.3** Why is a pull request opened by the bot, not by the workflow's own `GITHUB_TOKEN`?
+
+<details><summary>Answer</summary>
+
+A pull request made with `GITHUB_TOKEN` starts no workflow: GitHub's guard against loops. The required checks would
+never run, and the ruleset would never let it merge. The GitHub App's token is a different identity, so its pull
+request runs the checks like any other, and auto-merge finishes it.
+
+</details>

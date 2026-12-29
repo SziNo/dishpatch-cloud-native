@@ -1,0 +1,53 @@
+# The simulated customers (k6, apps/dishpatch/loadgen): they use the app only as a browser does, through CloudFront,
+# signing in on Cognito's page. A Job, not a Deployment: a profile has a length (DISHPATCH_LOAD_MINUTES), and the
+# load of a scenario starts and stops with it. scripts/dishpatch-load.sh writes the ConfigMap loadgen-settings
+# (the profile, its length, the factor), applies this folder and follows the Job.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: loadgen
+spec:
+  backoffLimit: 0 # a failed load run is looked at, not repeated
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: loadgen
+    spec:
+      serviceAccountName: jobs
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      nodeSelector:
+        node-role: apps
+      securityContext:
+        runAsNonRoot: true # (restricted) the image's user
+        runAsUser: 1654
+        runAsGroup: 1654
+        seccompProfile:
+          type: RuntimeDefault # (restricted)
+      containers:
+        - name: loadgen
+          image: loadgen # kustomization.yaml (images) puts the GHCR address and the tag here
+          envFrom:
+            - secretRef:
+                name: loadgen # the address, the redirect, the password
+            - configMapRef:
+                name: loadgen-settings # DISHPATCH_LOAD_PROFILE, _MINUTES, _FACTOR, ... (scripts/dishpatch-load.sh)
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false # (restricted)
+            capabilities:
+              drop: ["ALL"] # (restricted)
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

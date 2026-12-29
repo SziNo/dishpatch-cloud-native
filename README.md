@@ -6,8 +6,8 @@ several .NET services talking over HTTP, queues, a cache and live connections, o
 be switched on from configuration, and a catalog of incidents with their known causes. Here it is **watched, loaded,
 broken and repaired** on a real cluster, and the platform's analyzer is measured and tuned on it.
 
-> **Status:** phase D2, the app's manifests, metrics, alerts and dashboard in `k8s/apps/dishpatch` (written, not built
-> yet). Nothing is built on AWS yet: everything is tested in one live session at the end.
+> **Status:** phase D written: the app's manifests, metrics, alerts, dashboard, the deploy, the demo users and the load
+> (not built yet). Nothing is built on AWS yet: everything is tested in one live session at the end.
 
 ## Built on
 
@@ -36,7 +36,7 @@ comes back with the merge.
 | C1    | the database: RDS for PostgreSQL 18 (TLS), its roles and secrets (Secrets Manager, External Secrets)            | done   |
 | C2    | the queues (SQS with dead letters), the cache (Valkey), one Pod Identity role per service                       | done   |
 | C3    | sign-in (Cognito), the frontend's delivery (S3, CloudFront, the VPC origin to the Gateway)                      | done   |
-| D     | the Kubernetes manifests, GitOps (Argo CD, the deploy bot), the app's alerts, SLOs, runbooks and dashboard      |        |
+| D     | the Kubernetes manifests, GitOps (Argo CD, the deploy bot), the app's alerts, SLOs, runbooks and dashboard      | done   |
 | E     | the AIOps layer on the app: its traces, its alerts to the analyzer, what the analyzer must not see or obey      |        |
 | F     | the first live test: the whole app on the platform, an order from the browser to delivery                       |        |
 | G     | recordings: the platform's scenarios and the app's own faults, with their truth; a dev and a holdout collection |        |
