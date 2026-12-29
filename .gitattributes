@@ -1,0 +1,11 @@
+# From the Dishpatch app repository (apps/dishpatch). LF everywhere: the app's tests compare generated files byte for
+# byte, and a CRLF checkout on Windows would break them.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary
+*.cmd text eol=crlf
+
+# In a patch, a space at the end of a line is an empty line of the code (apps/dishpatch/releases/*.patch).
+*.patch -whitespace

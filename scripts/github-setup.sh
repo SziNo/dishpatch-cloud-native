@@ -22,6 +22,9 @@ REQUIRED_CHECKS=(terraform-checks helm-charts workflow-lint terraform-plan) # jo
 # AIOps: the analyzer's, the general alerts' and the example workload's checks (analyzer-ci.yml, analyzer-image.yml,
 # demo-image.yml)
 REQUIRED_CHECKS+=(analyzer-test analyzer-lint analyzer-vuln alert-rules analyzer-image demo-image)
+# Dishpatch: the application's checks (app-ci.yml). One line of its own, so a merge of the upstream template rarely
+# touches it.
+REQUIRED_CHECKS+=(app-backend app-image app-frontend app-lint)
 # AIOps: merge commits are allowed too, ONLY for the pull requests that merge the upstream template (gh pr merge
 # --merge): a squash would turn the template's commits into one new commit, and the next upstream merge would
 # conflict with it. Every other pull request is squashed, as in the template.

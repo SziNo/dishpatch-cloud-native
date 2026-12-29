@@ -6,7 +6,7 @@ several .NET services talking over HTTP, queues, a cache and live connections, o
 be switched on from configuration, and a catalog of incidents with their known causes. Here it is **watched, loaded,
 broken and repaired** on a real cluster, and the platform's analyzer is measured and tuned on it.
 
-> **Status:** phase 0, the repository and the plan. Nothing is built on AWS yet.
+> **Status:** phase A, the application in `apps/dishpatch/` with its CI. Nothing is built on AWS yet.
 
 ## Built on
 
@@ -20,15 +20,17 @@ broken and repaired** on a real cluster, and the platform's analyzer is measured
 
 This repository is a clone of the AIOps template with its whole history: the template is its `upstream`. The
 platform's files stay as they come (a later fix of the platform arrives with `git merge upstream/main`); this
-project's own work goes into new files: `apps/` (the application), `terraform/app/` (its AWS parts), `k8s/apps/`,
-`docs/project-*.md`. A fix of the platform found here goes to the template first, then comes back with the merge.
+project's own work goes into new files: `apps/dishpatch/` (the application), `terraform/app/` (its AWS parts),
+`k8s/apps/`, `docs/project-*.md`. A few platform files that are lists (the required checks, Dependabot, the ignore
+rules) get a `Dishpatch` block appended at their end. A fix of the platform found here goes to the template first, then
+comes back with the merge.
 
 ## Phases
 
 | Phase | What                                                                                                            | Status |
 | ----- | --------------------------------------------------------------------------------------------------------------- | ------ |
 | 0     | the repository (the upstream link), this README, the project's docs, the plan                                   | done   |
-| A     | the application in `apps/` (from dishpatch, at a pinned commit), its CI, images on GHCR, the required checks    |        |
+| A     | the application in `apps/dishpatch/` (from dishpatch `592663b`), its CI, images on GHCR, the required checks    | done   |
 | B     | the settings (tfvars, repository), what differs from the earlier projects, the cost before anything is built    |        |
 | C1    | the database: RDS for PostgreSQL 18 (TLS), its roles and secrets (Secrets Manager, External Secrets)            |        |
 | C2    | the queues (SQS with dead letters), the cache (Valkey), one Pod Identity role per service                       |        |
@@ -45,7 +47,8 @@ The plan, phase by phase, with its reasons: [docs/project-notes.md](docs/project
 
 ## Documentation
 
-- This project: [docs/project-notes.md](docs/project-notes.md), [docs/project-questions.md](docs/project-questions.md).
+- This project: [docs/project-notes.md](docs/project-notes.md), [docs/project-questions.md](docs/project-questions.md),
+  [docs/app-history.md](docs/app-history.md) (where the application came from).
 - The AIOps layer: [docs/aiops/](docs/aiops/how-to-use.md) and its guides in [docs/guides/aiops/](docs/guides/aiops/01-the-analyzer.md).
 - The platform underneath: [docs/](docs/README.md) (the guides, the notes, the permissions guide).
 
