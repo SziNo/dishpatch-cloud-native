@@ -221,3 +221,93 @@ the end of these files, where keeping both sides is the answer.
 The four app jobs run on GitHub's runners in this pull request: the same commands as in the app's repository, so the
 first run here is the check that nothing was lost in the move. Not required yet (the ruleset learns them in phase B),
 but the pull request waits for them all the same.
+
+---
+
+## Phase B: the settings, the repository, the cost
+
+### What was done
+
+- **The tfvars** of `bootstrap`, `infra` and `platform` were copied from the AIOps template's live test (P7) and
+  changed with `sed`: `aiops-platform-template` → `dishpatch-cloud-native` (the GitOps repository URL, the OIDC
+  subject), then `aiops-platform` → `dishpatch` (project, cluster name, state bucket). The OIDC subject prefix got this
+  repository's id. The files are git-ignored: they hold the account id, the IP address allowed to reach the cluster's
+  API and the state bucket's name.
+- **The analyzer image** is this repository's own: `gh workflow run analyzer-image.yml` built and pushed
+  `ghcr.io/szino/dishpatch-cloud-native/analyzer:2c89b9d...` (the main commit after phase A), and
+  `aiops.analyzer_image` points to it.
+- **`./scripts/github-setup.sh`** ran again: the ruleset now has the 14 required checks (4 of the platform, 6 of the
+  AIOps layer, the 4 `app-*` of phase A), and the repository variables `AWS_REGION` and `PROJECT_NAME` (`dishpatch`)
+  exist. The merge settings were already right (the AIOps template's script sets them).
+- **The app's images** were pushed by `app-push` after phase A's merge (3m37s), and checked from outside, without a
+  login (below).
+
+### How it was done, step by step
+
+In WSL, in `dishpatch-cloud-native`, after phase A's merge. Nothing here calls AWS.
+
+**1. The tfvars, from the AIOps template's folder:**
+
+```bash
+src=~/codecool/FutureProjects/aiops-platform-template/terraform
+for root in bootstrap infra platform; do cp "$src/$root/terraform.tfvars" "terraform/$root/terraform.tfvars"; done
+repo_id=$(gh api repos/SziNo/dishpatch-cloud-native --jq .id)
+sed -i -e 's|aiops-platform-template|dishpatch-cloud-native|g' -e 's|aiops-platform|dishpatch|g' terraform/{bootstrap,infra,platform}/terraform.tfvars
+sed -i "s|dishpatch-cloud-native@[0-9]*|dishpatch-cloud-native@$repo_id|" terraform/infra/terraform.tfvars
+sed -i 's|extra_denied_namespaces = \[\]|extra_denied_namespaces = ["external-secrets"]|' terraform/platform/terraform.tfvars
+```
+
+The order of the two replacements matters: the longer name first, or the repository URL would become
+`dishpatch-template`. `account` was in the loop too and was not there: the AIOps live test had no `account` tfvars
+either (below, why).
+
+**2. The analyzer image of this repository**, then its tag into the tfvars:
+
+```bash
+gh workflow run analyzer-image.yml --ref main   # then gh run watch: analyzer-image 41s, push 55s
+sha=$(git rev-parse origin/main)
+sed -i "s|analyzer_image *= *\".*\"|analyzer_image   = \"ghcr.io/szino/dishpatch-cloud-native/analyzer:$sha\"|" terraform/platform/terraform.tfvars
+```
+
+**3. The images, from outside:** GHCR's anonymous token, then each manifest; 200 means public, 403 means missing or
+private. The first try came too early (403 for the five app images, 200 for the analyzer): `app-push` was still
+waiting for `app-image`. After the run was green, all six answered 200.
+
+**4. The repository settings and the cost:** `./scripts/github-setup.sh`, then
+`./scripts/cost-estimate.sh --app-nodes 2`. Neither calls AWS: the estimate uses the prices written in the script.
+
+### The settings, and what differs on purpose
+
+| Setting                                | Here                                               | Why                                                                                                                                       |
+| -------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `project_name`, `cluster_name`         | `dishpatch`, `dishpatch-eks`                       | the app's name, as in the earlier projects; every AWS name and tag starts with it, so this project's resources are easy to find and clean |
+| `github_oidc_subject_prefix`           | this repository, with its owner and repository ids | the CI roles trust only this repository; with the ids, a deleted and re-created repository of the same name is not trusted                |
+| `create_github_oidc_provider`          | `false`                                            | the provider is account-wide and exists already (another student's): never created or destroyed from here                                 |
+| `ecr_repositories`                     | `[]`                                               | every image is on GHCR: no ECR, and no `ecr-push` policy for the CI role                                                                  |
+| `enable_aiops`, `aiops.analyzer_image` | `true`, this repository's image                    | the platform under test, with the analyzer built from this repository's code (after an upstream merge it is rebuilt here)                 |
+| `aiops.bedrock_model_id`               | Amazon Nova Lite (EU inference profile)            | a student account: Nova needs no use case form, and costs a fraction of a cent per analysis                                               |
+| `enable_gitops`                        | `false` for now                                    | Argo CD needs `k8s/apps`, which comes in phase D; turned on there                                                                         |
+| `gitops.extra_denied_namespaces`       | `["external-secrets"]`                             | the External Secrets operator will be installed by this project's Terraform (C1): no app may deploy into its namespace                    |
+| `gateway.scheme`                       | `internet-facing`, as in the AIOps live test       | to be decided in C3: with CloudFront and a VPC origin (as in Timeledger) the NLB can be `internal`, with no public IPv4 addresses         |
+| `account` root                         | not used                                           | the budget, the leftover check and the cost summary are account-wide; in the shared student account they are not set up per project       |
+
+### The cost, before anything is built
+
+`./scripts/cost-estimate.sh --app-nodes 2`:
+
+| Part                                        | USD per hour |
+| ------------------------------------------- | -----------: |
+| EKS control plane                           |        0.100 |
+| system nodes: 2 x t3.medium + disks         |        0.097 |
+| Gateway: NLB + 3 public IPv4 (one per zone) |        0.040 |
+| NAT gateway: 1 (+ its public IPv4)          |        0.053 |
+| Karpenter: 1 spot node for observability    |        0.037 |
+| observability + Tempo volumes: 30 GB gp3    |        0.004 |
+| the app: 2 spot nodes                       |        0.074 |
+| **total while it runs**                     |    **0.404** |
+
+Left running for a day it would be 9.71 USD; the images through the NAT add 0.19 to 0.43 USD per build. Two app
+nodes are a first guess: four services with two copies each and the load generator, about 60 to 175 MiB each
+(`before-the-platform.md`). Not counted yet: what phase C adds (RDS PostgreSQL, ElastiCache Valkey, SQS, Cognito,
+CloudFront, S3, Secrets Manager), the GitOps node of phase D, and the Bedrock calls (cents). Each phase C part adds
+its line here. Nothing is built until a live test, and everything is torn down the same day.
