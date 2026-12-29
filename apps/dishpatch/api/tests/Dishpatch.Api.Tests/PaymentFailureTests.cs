@@ -13,7 +13,9 @@ public sealed class PaymentFailureTests(ApiFixture fixture, DemoDatabase demo) :
     {
         await using var payments = await FakePayments.Start(Cancel);
         payments.Behaviour = (call, context) => call < 3 ? FakePayments.Fail(context) : FakePayments.Approve(context);
-        await using var api = await Serve(payments.Url);
+        // Generous timeouts: this test is about the 500s. With the default 2 s a slow runner's first call (a cold
+        // process) could time out instead, and be counted as "timeout", not "error" (seen once in CI).
+        await using var api = await Serve(payments.Url, ("DISHPATCH_PAYMENT_TIMEOUT_MS", "10000"), ("DISHPATCH_PAYMENT_TOTAL_TIMEOUT_MS", "30000"));
         var customer = NewCustomer();
         await Put(customer, Soup.Id, 1, api);
 
@@ -21,7 +23,10 @@ public sealed class PaymentFailureTests(ApiFixture fixture, DemoDatabase demo) :
 
         Assert.Equal(HttpStatusCode.Created, status);
         Assert.Equal(3, payments.Calls.Count);
-        Assert.Equal(2, await api.Metric("dishpatch_payment_attempts_total", "result=\"error\""));
+        // Both numbers at once: a failure then says whether a try was a timeout.
+        var errors = await api.Metric("dishpatch_payment_attempts_total", "result=\"error\"");
+        var timeouts = await api.Metric("dishpatch_payment_attempts_total", "result=\"timeout\"");
+        Assert.Equal((2.0, 0.0), (errors, timeouts));
     }
 
     [Fact]
