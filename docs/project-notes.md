@@ -15,6 +15,51 @@ file is the project's.
   ruleset with the template's required checks, the `production` environment).
 - This file, [project-questions.md](project-questions.md), and the README rewritten for the project.
 
+### How it was done, step by step
+
+In WSL, from `~/codecool/FutureProjects`, with `gh` logged in. The order matters: the repository first, then its
+settings, then its first pull request, and only then the AIOps template's README, which links to it.
+
+**1. The repository: a clone of the AIOps template, the template as `upstream`**
+
+```bash
+gh repo create SziNo/dishpatch-cloud-native --public \
+  --description "Dishpatch on Amazon EKS with an AIOps layer: the AIOps platform's first real application, where its analyzer is measured and tuned"
+git clone https://github.com/SziNo/aiops-platform-template.git dishpatch-cloud-native
+cd dishpatch-cloud-native
+git remote rename origin upstream                 # the template: where the platform's fixes come from
+git remote set-url --push upstream DISABLE        # nothing can be pushed to the template from here by mistake
+git remote add origin https://github.com/SziNo/dishpatch-cloud-native.git
+git push -u origin main                           # the whole history: the EKS template's and the AIOps layer's
+gh repo set-default SziNo/dishpatch-cloud-native  # two remotes: gh must know which one is this project
+git remote -v
+```
+
+The name follows the earlier projects (`timeledger` → `timeledger-cloud-native`): the application's repository,
+and the one that puts it on the platform.
+
+**2. The repository's settings:** `./scripts/github-setup.sh`, the script that came with the template: secret
+scanning and push protection, the Actions token read-only, squash merges (and merge commits, for the upstream merges),
+the `protect-main` ruleset with every required check of the template (the platform's and the AIOps layer's), the
+`production` environment. Its warning that `terraform/infra/terraform.tfvars` is missing is expected: the repository
+variables are set in phase B, with the tfvars.
+
+**3. The first pull request (`phase-0`):** the three files of this phase, from `dishpatch-p0.zip`:
+
+| File                        | What it is                                                                                                          |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `README.md`                 | rewritten for the project: what it is, what it is built on (the chain of the two templates and the app), the phases |
+| `docs/project-notes.md`     | this file: phase 0, the decision, what it starts from, the plan                                                     |
+| `docs/project-questions.md` | the check questions of phase 0                                                                                      |
+
+Nothing else changed: every platform file stays as the template has it.
+
+**4. In the AIOps template (its own pull request, `readme-projects`):** its README got this project, mirroring the
+EKS template's README: `## Projects built from this template` right after the status, with this repository's row
+(what it is, what is tested on it, status in progress), and `## Built on` (the EKS template) right below it. The
+EKS template's README already had that order (its projects, then `## Templates built on this template`): only the
+AIOps one moved. This project is listed only there, not in the EKS template: it is made from the AIOps template.
+
 ### Why a clone with the upstream, not "Use this template"
 
 The three projects of the EKS template were made with GitHub's "Use this template": one initial commit, no link back.
