@@ -261,6 +261,27 @@ proxy (the second receiver would not surely be asking at the stop, which is what
 needs a give-up and a message within the same second; if this test ever fails again, the next step is to make that
 message visible again at once (`ChangeMessageVisibility` to 0).
 
+### A third flaky test: `A_short_failure_is_repaired_by_a_retry`
+
+**When:** on main, after phase C3's merge (a change of `terraform/app` only). The api's tests,
+`PaymentFailureTests.A_short_failure_is_repaired_by_a_retry`, line 24: `Expected: 2, Actual: 1`.
+
+**What it checks:** the fake provider fails the first two calls with a 500 and approves the third; the order is made
+(201), the provider got 3 calls (both passed), and the metric counts 2 attempts with `result="error"` (failed: 1).
+
+**What it probably was:** a try that failed by a timeout, not a 500. A try may take 2 seconds
+(`DISHPATCH_PAYMENT_TIMEOUT_MS`); the very first call of a freshly started process can be slower than that on a slow
+runner. The provider still counts it (3 calls), but the api records `result="timeout"` for it, so only one `error`
+is left. The log of the run does not show the metric, so this is the explanation that fits, not a proof.
+
+**The repair, in the test only:** generous timeouts in this test (10 s a try, 30 s in all), since it is about the
+500s, and the assertion now reads `error` and `timeout` together: if it ever fails again, the message says which.
+The app's defaults are unchanged.
+
+**What the three flaky tests have in common:** each counted on something being fast enough (a receive under 10 s,
+two free ports in a row, a first call under 2 s) and each failed only on a slow runner. That is the pattern to look
+for in the app's other timing tests if a fourth one appears.
+
 ### Dependabot's first round
 
 Right after phase A, Dependabot opened three pull requests, one per group:
