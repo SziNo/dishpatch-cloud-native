@@ -31,8 +31,11 @@ resource "terraform_data" "app_namespace_ready" {
 
 resource "kubernetes_config_map_v1" "faults" {
   metadata {
-    name      = "faults"
-    namespace = terraform_data.app_namespace_ready.output
+    name = "faults"
+    # The name itself, known at plan time; the wait comes from depends_on below. Not the wait's output: a value
+    # unknown until apply would force a replacement whenever the wait is new (the import into the live build
+    # showed it: "namespace ... forces replacement").
+    namespace = local.app_namespace
   }
 
   # The app's own empty file ({}): the same start as locally (compose.yaml)
@@ -43,4 +46,6 @@ resource "kubernetes_config_map_v1" "faults" {
   lifecycle {
     ignore_changes = [data] # the scenarios own the contents from here on
   }
+
+  depends_on = [terraform_data.app_namespace_ready]
 }
