@@ -66,7 +66,8 @@ where a truth needs it.
       `job/migrate`, `job/seed-demo`.
 - [ ] `kubectl -n dishpatch get pods -o wide`: 8 service pods `Running`, each service's two copies on two nodes.
 - [ ] `kubectl -n dishpatch get externalsecrets`: six, all `SecretSynced`.
-- [ ] Pod Identity with no mounted token: `kubectl -n dishpatch exec deploy/api -- printenv AWS_CONTAINER_CREDENTIALS_FULL_URI`
+- [ ] Pod Identity with no mounted token (the images have no shell, so read it from the pod's spec):
+      `kubectl -n dishpatch get pod -l app.kubernetes.io/name=api -o jsonpath='{.items[0].spec.containers[0].env[?(@.name=="AWS_CONTAINER_CREDENTIALS_FULL_URI")].value}'`
       prints a URL (the agent's), and the api reads its queue (no `AccessDenied` in `kubectl -n dishpatch logs deploy/api`).
 
 ## 3. Prepare the build

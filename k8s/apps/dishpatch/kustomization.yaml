@@ -4,7 +4,7 @@
 #   - the namespace (Argo CD creates it) and anything cluster-wide (External Secrets and its store: terraform/app);
 #   - any value that changes per build or holds the account id (addresses, queue URLs, the user pool: they come from
 #     Secrets Manager through externalsecrets.yaml);
-#   - the faults ConfigMap: made and changed outside git (scripts/dishpatch-prepare.sh, the scenarios), so its changes
+#   - the faults ConfigMap: made empty by terraform/app (faults.tf), changed by the scenarios, outside git, so its changes
 #     stay out of Argo CD's history, which the analyzer reads as "what changed";
 #   - the load generator and the one-off Jobs: k8s/jobs/ (started by scripts, not kept running by Argo CD).
 #
