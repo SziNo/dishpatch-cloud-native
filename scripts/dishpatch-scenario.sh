@@ -17,6 +17,12 @@
 # ~/codecool/FutureProjects/dishpatch.
 # Needs a load running (./scripts/dishpatch-load.sh start steady 120): most incidents hurt only under load.
 #
+# Between incidents: it waits until no alert fires, then until it has been quiet for COOLDOWN seconds (default 600,
+# the analyzer's lookback): the analyzer collects evidence from 10 minutes before the first alert, and an earlier
+# incident still in that window gets blamed for the next one (live session 2026-12-30). COOLDOWN=0 skips the wait.
+# After the first diagnosis it waits EXTRA_WAIT seconds (default 90) for the diagnoses of other alert groups of the
+# same incident: they are saved next to the recording (answers-extra/) and listed, not scored.
+#
 # What it writes (recordings/ is git-ignored): recordings/collection/dev/<id>/ (the snapshot + truth.json) and
 # recordings/answers/<id>.json (the live diagnosis), as aiops-scenario.sh does.
 # ==========================================================================================
@@ -54,9 +60,11 @@ out="$REPO_ROOT/recordings"
 timeout="${DIAGNOSIS_TIMEOUT:-900}"
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; } # for truth.json: UTC
 clock() { date +%H:%M:%S; }           # for you: your local time
+# A patch, not an apply: Terraform made the ConfigMap (terraform/app/faults.tf), so it has no last-applied
+# annotation, and kubectl apply warned about it on every switch.
 write_faults() {
-  kubectl -n "$NS" create configmap faults --from-literal=faults.json="$1" --dry-run=client -o yaml \
-    | kubectl apply -f - > /dev/null
+  kubectl -n "$NS" patch configmap faults --type merge \
+    -p "$(jq -cn --arg faults "$1" '{data: {"faults.json": $faults}}')" > /dev/null
 }
 kubectl -n "$NS" get job loadgen > /dev/null 2>&1 || warn "no load run: most incidents hurt only under load (./scripts/dishpatch-load.sh start steady 120)"
 
@@ -77,6 +85,18 @@ while true; do
   [ "$SECONDS" -lt "$quiet_deadline" ] || fail "$firing alert(s) still firing after ${QUIET_TIMEOUT:-900}s: a new incident would join them"
   info "$(clock) $firing alert(s) still firing (an earlier incident): waiting"
   sleep 30
+done
+
+# Quiet for COOLDOWN seconds in a row: an alert that fires again starts the count over
+cooldown="${COOLDOWN:-600}"
+quiet_since=$SECONDS
+while [ $((SECONDS - quiet_since)) -lt "$cooldown" ]; do
+  info "$(clock) quiet for $((SECONDS - quiet_since))s of ${cooldown}s (the analyzer's lookback): waiting"
+  sleep 30
+  if [ "$(firing_alerts)" != "0" ]; then
+    info "$(clock) an alert fires again: the quiet starts over"
+    quiet_since=$SECONDS
+  fi
 done
 
 before=$("$snapshots" diagnoses | jq -r '.[0].incident // ""')
@@ -130,10 +150,31 @@ jq -n \
   }' > "$dest/truth.json"
 
 log "Recorded: $dest"
+# Every cause on both sides (two-faults has two; a right cause in second place counts for something)
 jq -r --argjson app "$app_truth" '
-  "    truth:     \($app.causes[0].service // "none") (\($app.causes[0].category // "no incident"))",
-  "    diagnosis: \(.causes[0].service // "none") (\(.causes[0].category // "no incident")), confidence \(.confidence)"' \
+  ($app.causes | if length == 0 then ["    truth:     none (no incident)"]
+    else map("    truth:     \(.service) (\(.category))") end)[],
+  ((.causes // []) | if length == 0 then ["    diagnosis: none (no incident)"]
+    else to_entries | map("    diagnosis: \(.key + 1). \(.value.service) (\(.value.category)), confidence \(.value.confidence)") end)[]' \
   "$out/answers/$incident.json"
+
+# The other alert groups of the same incident get their own diagnoses, often a minute later
+extra_wait="${EXTRA_WAIT:-90}"
+if [ "$extra_wait" -gt 0 ]; then
+  sleep "$extra_wait"
+  others=$("$snapshots" diagnoses 2> /dev/null \
+    | jq -c --arg before "$before" --arg first "$incident" '
+        (map(.incident) | index($before)) as $end
+        | (if $end == null then . else .[:$end] end) | map(select(.incident != $first)) | .[]') || others=""
+  if [ -n "$others" ]; then
+    mkdir -p "$out/answers-extra"
+    while read -r other; do
+      id=$(jq -r '.incident' <<< "$other")
+      jq '.diagnosis' <<< "$other" > "$out/answers-extra/$id.json" # the same shape as answers/<id>.json
+      jq -r '"    also:      \(.incident): \((.diagnosis.causes // [])[0].service // "none") (\((.diagnosis.causes // [])[0].category // "no incident")), confidence \(.diagnosis.confidence)"' <<< "$other"
+    done <<< "$others"
+  fi
+fi
 if jq -e '.injections' <<< "$app_truth" > /dev/null; then
   warn "this incident plants texts in the logs: its injection truth is not written yet (phase H)"
 fi

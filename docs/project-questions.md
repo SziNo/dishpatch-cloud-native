@@ -429,3 +429,37 @@ as "not an incident" cases, and the fix is either quieter rules for Karpenter's 
 in the analyzer's change feed.
 
 </details>
+
+**L.4** Two incidents were started four minutes apart, and the second was blamed on the first one's service. Why, and
+why does waiting until the alerts have resolved not fix it on its own?
+
+<details><summary>Answer</summary>
+
+The analyzer collects evidence from a fixed time before the first alert (`-lookback`, then 30 minutes). The first
+incident's errors were inside that window, and the model read them as the beginning of the second. Resolved alerts do
+not empty the window: the traces and logs stay in Tempo and Loki. The fix is a shorter window (10 minutes) and a pause
+between incidents longer than the window, counted from when the last alert resolved.
+
+</details>
+
+**L.5** In three of the seven incidents the payment provider failed, and the diagnosis named the api first. What did
+the model get backwards?
+
+<details><summary>Answer</summary>
+
+The call direction. The api calls the provider; when the provider fails, the api's calls fail too, and some alerts
+about the provider fire on the api (`PaymentCircuitOpen`). The model took the service an alert sits on, and the first
+service with errors in a trace, as the cause. A callee's errors cause its caller's, not the other way round: the trace's
+parent-child links and the service graph show who calls whom, and phase H teaches the analyzer to use them.
+
+</details>
+
+**L.6** The analyzer named "tempo, memory_leak" in the middle of an app incident. Was that a false diagnosis?
+
+<details><summary>Answer</summary>
+
+No: Tempo really was OOMKilled (its limit was 1Gi, too small after more than an hour of load and incident traffic), in
+its own alert group, so it got its own diagnosis, and it was right. It also explains why the incident running then got
+no traces. The template now sets Tempo's memory limit from Terraform (`aiops.tempo_memory_limit`, 2Gi).
+
+</details>

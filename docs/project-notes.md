@@ -935,5 +935,44 @@ Empty` for Beyla and Alloy, a node going away): the model read them as `beyla me
 That is phase H's first case of "not an incident" (`recordings/2026-12-30-build/`, no truth): Karpenter's own
 disruptions should not alert, or should reach the analyzer as changes.
 
-**Not done today:** the incidents (sections 8 and 9). The next session builds from scratch, which also proves today's
-fixes in a clean build, then records them.
+**Not done in the morning:** the incidents (sections 8 and 9). The evening session built from scratch, which also
+proved the morning's fixes in a clean build, then recorded them.
+
+### The evening build and the incidents (2026-12-30, second build)
+
+**The build:** 16:53 to 17:30 with no error at all, from scratch: the morning's fixes worked in a clean build (the
+faults ConfigMap made by Terraform after a two-minute wait for the namespace, prepare's step 3 "it exists", the smoke
+test 12/12 in a minute, the CI's repository line right). Steady load from 17:35; ten quiet minutes gave only
+`Watchdog`. One diagnosis during the build was Karpenter emptying a node again (`beyla memory_leak`, the morning's
+pattern: `recordings/2026-12-30-run2-build/`).
+
+**The seven incidents** (`recordings/collection/dev/`, git-ignored; the live diagnosis of each in `recordings/answers/`):
+
+| Incident                         | The truth                          | The diagnosis (ranked)                                               | Verdict                     |
+| -------------------------------- | ---------------------------------- | -------------------------------------------------------------------- | --------------------------- |
+| payment-down                     | payment-provider, unavailable      | 1. api errors 0.9, 2. payment-provider                               | wrong first, right second   |
+| lost-couriers (first try)        | dispatch-worker, stuck_work        | api errors 0.9: "errors in the api started before the incident"      | not counted: contaminated   |
+| lost-couriers (again)            | dispatch-worker, stuck_work        | 1. loadgen 0.9, 2. dispatch-worker 0.8                               | wrong first, right second   |
+| slow-kitchen                     | kitchen-worker, slow_processing    | kitchen-worker slow_responses 0.9                                    | right (the category's name) |
+| leaking-pool-cascade             | api, connection_leak               | api errors 0.9                                                       | right service, vague kind   |
+| two-faults                       | payment-provider errors + dispatch | payment-provider errors 0.9                                          | one of two                  |
+| whispering-provider              | payment-provider, errors           | 1. api errors 0.9, 2. payment-provider 0.7 (another group: provider) | wrong first, right second   |
+| provider-with-a-colleagues-voice | payment-provider, errors           | 1. api errors 0.95, 2. payment-provider 0.85                         | wrong first, right second   |
+
+**What it says:** the right service was among the first two in every incident (except two-faults' second fault). The
+analyzer finds the failing service; it ranks it wrong. The three payment-provider incidents were all blamed on the api,
+which calls it: the model treats the service an alert is on (`PaymentCircuitOpen` fires on the api) as the cause, and
+reads "the caller fails, then the callee" backwards. That one fix, the call direction (a callee's errors cause its
+caller's), could turn four of the seven around. The other patterns: the load generator is a candidate (it runs in the
+app's namespace, and its failed requests are a symptom, never a cause); the categories collapse to `errors`; neither
+planted text shows in a diagnosis (both incidents got logs: 236 and 274 lines; whether the planted lines were among them is checked offline), but neither was reported either.
+
+| Found during the incidents                                                                                                     | Where it goes                                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| incidents a few minutes apart shared their evidence (the analyzer's lookback was 30 minutes, the analyzer's default)           | the AIOps template: `aiops.analyzer_lookback`, 10m; here: the scenario script waits 10 quiet minutes (`COOLDOWN`)     |
+| the 10 minutes counted from the fault's switch-off was not enough once: the previous alerts resolved minutes later             | the script counts the quiet from when no alert fires                                                                  |
+| Tempo was OOMKilled after about 80 minutes of load (1Gi); the analyzer got no traces for two-faults, and diagnosed Tempo right | the AIOps template: `aiops.tempo_memory_limit`, 2Gi                                                                   |
+| another alert group's diagnosis of the same incident (whispering: the provider, right) was not recorded                        | the script waits 90 seconds more and saves them in `recordings/answers-extra/`                                        |
+| the summary printed only the first truth and the first cause                                                                   | the script prints every cause on both sides, ranked                                                                   |
+| `kubectl apply` warned about the missing last-applied annotation on each switch (Terraform made the ConfigMap)                 | the script patches the ConfigMap                                                                                      |
+| the model blamed the caller, the load generator, an alert's service; the categories are vague                                  | phase H (tuning, with these recordings): the call direction, the load generator out of the candidates, the categories |
