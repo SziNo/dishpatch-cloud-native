@@ -34,7 +34,7 @@ MERGE_METHODS='["squash", "merge"]'
 require_tools gh jq git
 require_gh
 
-REPO="${1:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}"
+REPO="${1:-$(gh_repo)}"
 [ "$(gh api "repos/$REPO" --jq .permissions.admin)" = "true" ] || fail "you need admin rights on $REPO"
 echo "Repository: $REPO"
 
