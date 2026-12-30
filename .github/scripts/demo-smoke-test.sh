@@ -33,7 +33,11 @@ for _ in $(seq 1 50); do
 done
 # 30 % of 50 is 15; anything between 3 and 35 shows the fault is there without making the test flaky
 [ "$failed" -ge 3 ] && [ "$failed" -le 35 ] || { echo "faulty image: $failed of 50 failed, expected about 15"; exit 1; }
-docker logs "$net-faulty" 2>&1 | grep -q '"level":"ERROR"' || { echo "the faulty image logs no error"; exit 1; }
+# The logs into a variable first: `docker logs | grep -q` fails now and then under pipefail. grep -q stops at the first
+# match, docker logs gets SIGPIPE while it still writes, the pipe's status is 141, and the error was there all along
+# (Dishpatch's pull request #24, 2026-12-30).
+faulty_logs=$(docker logs "$net-faulty" 2>&1)
+grep -q '"level":"ERROR"' <<< "$faulty_logs" || { echo "the faulty image logs no error"; exit 1; }
 
 for name in "$net-cart" "$net-faulty"; do
   docker stop --time 15 "$name" > /dev/null

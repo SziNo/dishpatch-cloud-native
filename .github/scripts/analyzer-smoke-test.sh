@@ -27,11 +27,14 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer 
   http://127.0.0.1:18080/alertmanager)
 [ "$code" = "204" ] || { echo "with the token: $code, expected 204"; exit 1; }
 
-curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:18080/recent | grep -q '"AIOpsServiceErrors"' \
-  || { echo "the notification is not in /recent"; exit 1; }
+# Read whole, then searched: `curl | grep -q` can fail under pipefail (grep stops at the first match, the writer gets
+# SIGPIPE): the same race as in demo-smoke-test.sh
+recent=$(curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:18080/recent)
+grep -q '"AIOpsServiceErrors"' <<< "$recent" || { echo "the notification is not in /recent"; exit 1; }
 
 docker stop --time 25 "$name" > /dev/null
 status=$(docker inspect --format '{{.State.ExitCode}}' "$name")
 [ "$status" = "0" ] || { echo "exit code $status after SIGTERM, expected 0"; docker logs "$name"; exit 1; }
-docker logs "$name" | grep -q '"msg":"stopping"' || { echo "no clean stop in the logs"; exit 1; }
+stop_logs=$(docker logs "$name" 2>&1)
+grep -q '"msg":"stopping"' <<< "$stop_logs" || { echo "no clean stop in the logs"; exit 1; }
 echo "smoke test passed: $image"
