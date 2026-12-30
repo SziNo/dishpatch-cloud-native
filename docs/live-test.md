@@ -57,6 +57,7 @@ where a truth needs it.
       If an apply stops because a server outside did not answer (503 from a chart download, a timeout), the script
       says so and offers a new plan after a minute: check `helm list -A -a` for a half-made release first.
 - [ ] `terraform -chdir=terraform/app output`: the database, the cache, the queues, the frontend URL, the user pool.
+      The frontend URL answers `AccessDenied` until the frontend deploy below has put the files in the bucket: expected.
 - [ ] `./scripts/smoke-test.sh`: the platform's own checks pass (about a minute); test 1 says "internal NLB, called
       from a pod".
 
@@ -147,9 +148,23 @@ At the frontend URL (`terraform -chdir=terraform/app output -raw frontend_url`):
 
 ## 8. The recordings: the app's incidents
 
-Each waits for quiet, switches the incident's faults on (from its page in the app's repository), waits for the
-diagnosis, switches them off and records it with its truth (`recordings/`, git-ignored). About 10 minutes each. Write
-down the truth and the diagnosis each prints.
+Each waits for quiet, then for 10 more quiet minutes (`COOLDOWN`, the analyzer's lookback), switches the incident's
+faults on (from its page in the app's repository), waits for the diagnosis, switches them off, records it with its
+truth (`recordings/`, git-ignored) and lists the other alert groups' diagnoses of the same incident. About 20 minutes
+each. Write down the truths and the ranked diagnosis each prints: a right cause in second place is worth noting.
+
+Why the cooldown (2026-12-30): with incidents a few minutes apart, the analyzer's evidence window (then 30 minutes
+before the first alert) held the previous incident, and the model blamed the new one on its finished errors. Now the
+window is 10 minutes (`aiops.analyzer_lookback`) and the script keeps the incidents further apart than that, counted
+from when the last alert resolved, not from when the fault was switched off. Several in a row, unattended:
+
+```bash
+for i in slow-kitchen leaking-pool-cascade; do ./scripts/dishpatch-scenario.sh "$i" || break; done 2>&1 | tee -a recordings/run.log
+```
+
+The run of 2026-12-30 (seven, results in `docs/project-notes.md`): payment-down, lost-couriers, slow-kitchen,
+leaking-pool-cascade, two-faults, whispering-provider, provider-with-a-colleagues-voice. The next run: four first with
+the tuned analyzer; if all four are right, the remaining ones the same day.
 
 The easy and medium ones first:
 
@@ -207,6 +222,8 @@ Not with the script (they need a commit, a release or the report), if there is t
       functions, header policies and origin access controls too; SQS and Cognito it always did).
 - [ ] `./scripts/dishpatch-github-values.sh --delete` (the frontend's values of this build).
 - [ ] Ended at: ________ · hours × the hourly figure = about ________ USD. The recordings stay in `recordings/`.
+- [ ] A long session (a build, four hours of load): consider `./scripts/cost-guardian.sh` before the build, so a
+      forgotten cluster is noticed. On 2026-12-30 it was not installed (both builds were torn down the same day).
 - [ ] The next day: Cost Explorer for the day.
 
 ## 11. Afterwards
