@@ -54,8 +54,11 @@ where a truth needs it.
 
 - [ ] `./scripts/apply-all.sh`: read each plan and approve it (a fresh build: nothing to change or destroy). Its
       GitHub CI question: **Y** (the frontend deploy needs `CI_AWS_ENABLED`). Started at: ________
+      If an apply stops because a server outside did not answer (503 from a chart download, a timeout), the script
+      says so and offers a new plan after a minute: check `helm list -A -a` for a half-made release first.
 - [ ] `terraform -chdir=terraform/app output`: the database, the cache, the queues, the frontend URL, the user pool.
-- [ ] `./scripts/smoke-test.sh`: the platform's own checks pass, with the internal Gateway.
+- [ ] `./scripts/smoke-test.sh`: the platform's own checks pass (about a minute); test 1 says "internal NLB, called
+      from a pod".
 
 ## 2. GitOps deploys the app
 
@@ -64,7 +67,8 @@ where a truth needs it.
 - [ ] The hooks ran in order, each `Complete`: `kubectl -n dishpatch get jobs` and
       `kubectl -n dishpatch logs job/setup | tail -5` (setup as the master user, no superuser: C1's trap),
       `job/migrate`, `job/seed-demo`.
-- [ ] `kubectl -n dishpatch get pods -o wide`: 8 service pods `Running`, each service's two copies on two nodes.
+- [ ] `kubectl -n dishpatch get pods -o wide`: 8 service pods `Running`, each service's two copies on two nodes, no
+      restarts (`terraform/app` made the faults ConfigMap before them; on 2026-12-30 they crashed until the prepare).
 - [ ] `kubectl -n dishpatch get externalsecrets`: six, all `SecretSynced`.
 - [ ] Pod Identity with no mounted token (the images have no shell, so read it from the pod's spec):
       `kubectl -n dishpatch get pod -l app.kubernetes.io/name=api -o jsonpath='{.items[0].spec.containers[0].env[?(@.name=="AWS_CONTAINER_CREDENTIALS_FULL_URI")].value}'`
@@ -72,7 +76,7 @@ where a truth needs it.
 
 ## 3. Prepare the build
 
-- [ ] `./scripts/dishpatch-prepare.sh`: the demo users in Cognito, `N rows linked`, the faults ConfigMap, the frontend's
+- [ ] `./scripts/dishpatch-prepare.sh`: the demo users in Cognito, `N rows linked`, the faults ConfigMap ("it exists"), the frontend's
       GitHub values. Approve the frontend deploy in GitHub (Actions, `app-frontend-deploy`, "Review deployments"),
       then `gh run watch`.
 - [ ] The password for the browser (never in the chat):
@@ -112,8 +116,14 @@ At the frontend URL (`terraform -chdir=terraform/app output -raw frontend_url`):
 - [ ] A harmless change of the app (a comment in `apps/dishpatch/api/README.md` changes nothing in the images: change a
       log text or a test name instead, in a pull request). After the merge: `app-push` pushes the new tag, `app-bump`
       opens `deploy: dishpatch <sha>`, its checks pass, auto-merge merges it.
-- [ ] Argo CD syncs it: the hooks run again (setup, migrate, seed-demo change nothing), the pods roll over one by one
-      (`kubectl -n dishpatch rollout status deploy/api`), the app keeps answering.
+- [ ] Argo CD syncs it: the hooks run again (setup, migrate, seed-demo change nothing), the pods roll over one by one,
+      the app keeps answering. Argo CD looks at git every 3 minutes; not to wait, and to know when it is done:
+  ```bash
+  kubectl -n argocd annotate application dishpatch argocd.argoproj.io/refresh=normal --overwrite
+  until [ "$(kubectl -n argocd get application dishpatch -o jsonpath='{.status.sync.status}/{.status.operationState.phase}')" = "Synced/Succeeded" ]; do sleep 10; done
+  kubectl -n dishpatch rollout status deploy --timeout=6m
+  ```
+      (`rollout status` before the sync says "rolled out" at once: the Deployments have not got the new tag yet.)
 - [ ] The analyzer's change feed has the deploy: `./scripts/aiops-snapshot.sh diagnoses` of the next incident shows it
       in `changes`.
 
@@ -121,9 +131,19 @@ At the frontend URL (`terraform -chdir=terraform/app output -raw frontend_url`):
 
 - [ ] `./scripts/dishpatch-load.sh start smoke 5`, then `kubectl -n dishpatch logs -f job/loadgen`: k6's summary, no
       failed checks (the hosted sign-in form filled in by the load generator).
-- [ ] `./scripts/dishpatch-load.sh stop`, then the load for the recordings: `./scripts/dishpatch-load.sh start steady 240`
-      (four hours; stop it before the teardown). Wait **10 minutes** before the first incident: the rules and the
-      latency baselines need history.
+- [ ] **Quiet baseline** (2026-12-30: clean): `./scripts/dishpatch-load.sh start steady 15`, wait 10 minutes, then only
+      `Watchdog` fires and no new diagnosis starts:
+  ```bash
+  am=$(kubectl -n monitoring get pod -l app.kubernetes.io/name=alertmanager -o name | head -1)
+  kubectl -n monitoring exec "$am" -c alertmanager -- amtool alert query --alertmanager.url=http://localhost:9093 -o simple
+  ./scripts/aiops-snapshot.sh diagnoses | jq -c '.[] | {at, causes: [.diagnosis.causes[]? | {service, category}]}'
+  ```
+- [ ] The load for the recordings: `./scripts/dishpatch-load.sh start steady 240` (four hours; stop it before the
+      teardown; a finished run is cleared by `start` itself). Wait **10 minutes** before the first incident: the rules
+      and the latency baselines need history.
+- [ ] Diagnoses that came before any fault: look at them before they are counted. On 2026-12-30 two came from
+      Karpenter emptying a node (`kubectl get events -A --field-selector reason=Evicted`: "Evicted pod: Empty"), read as
+      `beyla memory_leak` and `platform unavailable` (kept in `recordings/2026-12-30-build/`, for phase H).
 
 ## 8. The recordings: the app's incidents
 
@@ -183,8 +203,8 @@ Not with the script (they need a commit, a release or the report), if there is t
 
 - [ ] `./scripts/dishpatch-load.sh stop`
 - [ ] `./scripts/teardown.sh` (the app root first: RDS, ElastiCache, CloudFront's VPC origin, then the platform).
-- [ ] `./scripts/leftovers.sh`: nothing of this project. It does not look for SQS, ElastiCache or Cognito yet: check
-      them once in the console (eu-west-1), and note it for the template (upstream).
+- [ ] `./scripts/leftovers.sh`: nothing of this project (since 2026-12-30 it lists ElastiCache and CloudFront's
+      functions, header policies and origin access controls too; SQS and Cognito it always did).
 - [ ] `./scripts/dishpatch-github-values.sh --delete` (the frontend's values of this build).
 - [ ] Ended at: ________ · hours × the hourly figure = about ________ USD. The recordings stay in `recordings/`.
 - [ ] The next day: Cost Explorer for the day.

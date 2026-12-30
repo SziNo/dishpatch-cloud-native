@@ -910,9 +910,30 @@ Written during the session; the full account (scores, cost) comes at its end.
 | `demo-image` failed once: `docker logs \| grep -q` under pipefail (SIGPIPE)                                                                                      | the AIOps template: read first, then grep (#21 there, here #25)                                                                                                |
 | all eight pods crashed: the faults ConfigMap did not exist yet (`DISHPATCH_FAULTS_FILE` must name a file)                                                        | here: `terraform/app/faults.tf` makes it empty before the first pod, then never touches it (`ignore_changes`); prepare only falls back                         |
 | the load generator could not sign in (400 for every user): Cognito's form address has a raw space (`scope=openid profile`), k6's `submitForm` sent it as written | `apps/dishpatch/loadgen/sign-in.js` sends the form itself, field by field, the address encoded; the app had listed it as "to check" (`before-the-platform.md`) |
+| the deploy seemed not to happen: Argo CD looks at git every 3 minutes, and `rollout status` before the sync says "rolled out" at once                            | `docs/live-test.md`: the `refresh` annotation, a wait for `Synced/Succeeded`, then `rollout status`                                                            |
+| a finished load run blocked the next `start`                                                                                                                     | `scripts/dishpatch-load.sh` clears a Complete or Failed run first; a running one still stops it                                                                |
+| an apply failed on an outside server, and the script only said "failed"                                                                                          | the EKS template: `tf_apply` recognises 5xx, timeouts and throttling and offers a new plan after a minute                                                      |
+| `leftovers.sh` did not look for ElastiCache (nor CloudFront's functions, header policies, OACs)                                                                  | the EKS template: new lines in `leftovers.sh`                                                                                                                  |
 | `kubectl exec ... printenv` in the checklist: the images have no shell                                                                                           | `docs/live-test.md` reads the variable from the pod's spec                                                                                                     |
 
 **Why the ConfigMap is in Terraform and not a hook in git:** a PreSync Job would need a kubectl image (one more pinned
 image, a Role and a ServiceAccount), and the ConfigMap itself as a hook would be written back to `{}` at every Argo CD
 sync, so a deploy in the middle of a scenario would switch its faults off. Terraform makes it once and ignores its
 contents; Argo CD never sees it, so its changes stay out of the change feed.
+
+### What the session showed, before the incidents
+
+The build, the app and the observation all work end to end on AWS: the smoke test 12/12; the hooks, eight pods on two
+nodes, Pod Identity; a browser order followed live to `delivered`, a refused card told as such, the client's own address
+in the api's log; the dashboard, one trace per order across the four services (33 spans, through SQS), logs with
+`trace_id`; the deploy chain from a pull request to rolled-over pods (#28, the bot's #29). Load: the smoke profile with
+every check passed (3545), 344 orders and 826 live messages in five minutes, p95 167 ms.
+
+**The AIOps layer, first look:** ten minutes of steady load with no fault gave no alert but `Watchdog` and no diagnosis.
+Two diagnoses from the morning, made while the build was being fixed, were Karpenter emptying a node (`Evicted pod:
+Empty` for Beyla and Alloy, a node going away): the model read them as `beyla memory_leak` and `platform unavailable`.
+That is phase H's first case of "not an incident" (`recordings/2026-12-30-build/`, no truth): Karpenter's own
+disruptions should not alert, or should reach the analyzer as changes.
+
+**Not done today:** the incidents (sections 8 and 9). The next session builds from scratch, which also proves today's
+fixes in a clean build, then records them.
