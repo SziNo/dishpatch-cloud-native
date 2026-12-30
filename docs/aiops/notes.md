@@ -403,3 +403,13 @@ is not the newest, are tuning questions for a real project's recorded incidents,
 **What the test was not:** a measurement. Two recorded incidents (kept locally, not in git) say the loop works, not
 how good the diagnosis is. That comes with the first project built on this template, with its own recordings, dev
 and holdout.
+
+## A flaky CI check, found by Dishpatch (2026-12-30)
+
+`demo-image` failed once on a Dishpatch pull request that changed nothing near it: "the faulty image logs no error".
+The error was in the logs. The check ran `docker logs ... | grep -q` under `set -o pipefail`: `grep -q` stops at the
+first match, `docker logs` is still writing, it gets SIGPIPE, and the pipe's status becomes 141, so the check failed
+although it had found what it looked for. It shows only when the output is long enough at that moment.
+
+The fix: read the output into a variable first, then search it (`grep -q ... <<< "$logs"`). The same pattern was in
+`analyzer-smoke-test.sh` twice (`curl ... | grep -q`, `docker logs ... | grep -q`): fixed there too.
