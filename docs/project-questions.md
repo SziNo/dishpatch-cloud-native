@@ -416,3 +416,16 @@ wants to create it again, and Helm refuses a name that is taken. `helm list -A -
 does not; `helm uninstall <name> -n <namespace>` removes it, then the apply creates it cleanly.
 
 </details>
+
+**L.3** Ten quiet minutes gave no diagnosis, yet two came in the morning with no fault on. What were they, and why
+does it matter for the scores?
+
+<details><summary>Answer</summary>
+
+Karpenter emptied a node: it evicts the DaemonSet pods on it ("Evicted pod: Empty") and the node goes away, so the
+platform's eviction and node alerts fired. Nothing was broken, but the model named a cause (`memory_leak`,
+`unavailable`). A diagnosis of a healthy cluster is a false alarm a team would chase; phase H uses these two recordings
+as "not an incident" cases, and the fix is either quieter rules for Karpenter's own disruptions or those disruptions
+in the analyzer's change feed.
+
+</details>

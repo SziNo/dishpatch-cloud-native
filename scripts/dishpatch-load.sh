@@ -22,8 +22,20 @@ case "${1:-}" in
     minutes="${3:-60}"
     factor="${4:-1}"
     [[ "$minutes" =~ ^[0-9]+$ ]] || fail "minutes must be a whole number: $minutes"
-    kubectl -n "$NS" get job loadgen > /dev/null 2>&1 \
-      && fail "a load run is still there: ./scripts/dishpatch-load.sh status, or stop it first"
+    # A finished run (Complete or Failed) stays as a Job until it is deleted: cleared here, its summary is in its log
+    # until then. A run that is still going is not replaced (the live session, 2026-12-30: a finished smoke run blocked
+    # the next start).
+    if kubectl -n "$NS" get job loadgen > /dev/null 2>&1; then
+      finished=$(kubectl -n "$NS" get job loadgen \
+        -o jsonpath='{.status.conditions[?(@.status=="True")].type}' 2> /dev/null || true)
+      case "$finished" in
+        *Complete* | *Failed*)
+          info "the last run has finished ($finished): its Job is deleted first"
+          kubectl -n "$NS" delete job loadgen --wait=true > /dev/null
+          ;;
+        *) fail "a load run is still going: ./scripts/dishpatch-load.sh status, or stop it first" ;;
+      esac
+    fi
     log "Load: profile $profile, $minutes minutes, factor $factor"
     kubectl -n "$NS" create configmap loadgen-settings \
       --from-literal=DISHPATCH_LOAD_PROFILE="$profile" \

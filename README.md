@@ -6,8 +6,9 @@ several .NET services talking over HTTP, queues, a cache and live connections, o
 be switched on from configuration, and a catalog of incidents with their known causes. Here it is **watched, loaded,
 broken and repaired** on a real cluster, and the platform's analyzer is measured and tuned on it.
 
-> **Status:** phases A to E written (the app, its AWS parts, its manifests, the deploy, the AIOps layer on it). Nothing
-> is built on AWS yet: everything is built, tested and recorded in one live session ([docs/live-test.md](docs/live-test.md)).
+> **Status:** phases A to E written and built on AWS for the first time on 2026-12-30: the app, the deploy chain and the
+> observation work end to end; the incidents are recorded in the next session ([docs/live-test.md](docs/live-test.md),
+> the findings in [docs/project-notes.md](docs/project-notes.md), "The live session").
 
 ## Built on
 
@@ -25,6 +26,25 @@ project's own work goes into new files: `apps/dishpatch/` (the application), `te
 `k8s/apps/`, `docs/project-*.md`. A few platform files that are lists (the required checks, Dependabot, the ignore
 rules) get a `Dishpatch` block appended at their end. A fix of the platform found here goes to the template first, then
 comes back with the merge.
+
+## How a request reaches the app
+
+The cluster has no public address: its load balancer is **internal**. **CloudFront** is the only way in, on one
+domain for both the page and the API:
+
+```text
+browser ──HTTPS──► CloudFront (AWS edge, outside the VPC)
+                    ├─ /, /assets/* ──► S3 bucket (private; origin access control)        the Vue frontend
+                    └─ /api/*       ──► VPC origin: CloudFront's own network interfaces
+                                         in the VPC's private subnets
+                                         └─► internal NLB ─► Envoy Gateway ─► HTTPRoute /api ─► api pods
+```
+
+So nothing can call the API around CloudFront, the cluster needs no public IPv4, and the page and the API share one
+origin: the Content-Security-Policy says `'self'` and no CORS is needed. Sign-in is Cognito's own page, on its own
+domain, with the code flow and PKCE. The general picture (Gateway API and Ingress, the NLB's two schemes, VPC origins)
+is in [docs/guides/infrastructure/08-gateway-storage-metrics.md](docs/guides/infrastructure/08-gateway-storage-metrics.md),
+"How traffic gets in", once the template's next merge brings it.
 
 ## Phases
 
