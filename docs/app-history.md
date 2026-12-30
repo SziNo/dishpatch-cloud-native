@@ -63,7 +63,8 @@ pointed outside it. Here the same check runs on `apps/dishpatch/` (`app-lint`).
 
 ## Changes since the copy
 
-| Date       | File                                                   | Why                                                                                                                        |
-| ---------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| 2026-12-29 | `shared/tests/Dishpatch.Testing/OpenReceives.cs`       | a test helper: a receive the worker gave up on kept running and took messages for nobody (project-notes.md, phase A)       |
-| 2026-12-29 | `api/tests/Dishpatch.Api.Tests/PaymentFailureTests.cs` | a test: generous payment timeouts in the retry test, and the timeouts counted in its assertion (project-notes.md, phase A) |
+| Date       | File                                                   | Why                                                                                                                                                                                                                     |
+| ---------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-29 | `shared/tests/Dishpatch.Testing/OpenReceives.cs`       | a test helper: a receive the worker gave up on kept running and took messages for nobody (project-notes.md, phase A)                                                                                                    |
+| 2026-12-29 | `api/tests/Dishpatch.Api.Tests/PaymentFailureTests.cs` | a test: generous payment timeouts in the retry test, and the timeouts counted in its assertion (project-notes.md, phase A)                                                                                              |
+| 2026-12-30 | `loadgen/sign-in.js`                                   | the sign-in form sent field by field to its address with the spaces encoded: Cognito's hosted page has a raw space in it, k6's submitForm sent it as written, Cognito answered 400 (project-notes.md, the live session) |

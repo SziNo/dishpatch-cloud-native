@@ -41,12 +41,8 @@ function signIn(user) {
     code_challenge: crypto.sha256(verifier, "base64rawurl"),
   };
   http.cookieJar().clear(issuer); // a new visit: otherwise the provider skips the form
-  const form = http.get(`${authorization_endpoint}?${encode(query)}`, { tags });
-  const answer = form.submitForm({
-    formSelector: "form",
-    fields: { username: user, password },
-    params: { redirects: 0, tags },
-  });
+  const page = http.get(`${authorization_endpoint}?${encode(query)}`, { tags });
+  const answer = submitSignIn(page, user, tags);
   const code = /[?&]code=([^&]+)/.exec(answer.headers["Location"] ?? "")?.[1];
   if (!code) {
     throw new Error(`the sign-in failed with status ${answer.status}`);
@@ -68,6 +64,47 @@ function signIn(user) {
     token: tokens.json("access_token"),
     until: Date.now() + tokens.json("expires_in") * 800, // a fifth of its life is left
   };
+}
+
+/**
+ * The provider's sign-in form, sent the way a browser sends it: every named field of the first form, in order, with
+ * the user and the password filled in, to the form's address with its spaces encoded. Not k6's submitForm: it sends
+ * the address as it is written, and Cognito's hosted page writes a raw space into it (scope=openid profile); a request
+ * line with a space is refused with 400 (the live session on AWS, 2026-12-30). Keycloak's address has none.
+ */
+function submitSignIn(page, user, tags) {
+  const form = page.html().find("form").first();
+  const action = form.attr("action") || page.url;
+  const origin = /^https?:\/\/[^/]+/.exec(page.url)[0];
+  const target = (action.startsWith("/") ? origin + action : action).replace(
+    / /g,
+    "%20",
+  );
+
+  const pairs = [];
+  for (const input of form.find("input").toArray()) {
+    const name = input.attr("name");
+    if (!name) {
+      continue;
+    }
+    let value = input.attr("value") ?? "";
+    if (name === "username") {
+      value = user;
+    } else if (name === "password") {
+      value = password;
+    }
+    pairs.push([name, value]); // the submit button too: a browser sends the one that was clicked
+  }
+
+  return http.post(
+    target,
+    pairs.map((pair) => pair.map(encodeURIComponent).join("=")).join("&"),
+    {
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      redirects: 0,
+      tags,
+    },
+  );
 }
 
 const hex = (buffer) =>
