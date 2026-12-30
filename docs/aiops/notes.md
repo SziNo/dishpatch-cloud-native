@@ -413,3 +413,18 @@ although it had found what it looked for. It shows only when the output is long 
 
 The fix: read the output into a variable first, then search it (`grep -q ... <<< "$logs"`). The same pattern was in
 `analyzer-smoke-test.sh` twice (`curl ... | grep -q`, `docker logs ... | grep -q`): fixed there too.
+
+## Two settings from Dishpatch's second live session (2026-12-30)
+
+Dishpatch recorded seven incidents in a row under steady load. Two things in this template showed up:
+
+| What happened                                                                                                                                                  | Why                                                                                                                                                  | The fix                                                                                                               |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| An incident started four minutes after the previous one was blamed on the previous one's errors ("errors in the api started before the incident").             | The analyzer collects from 30 minutes before the first alert (`-lookback`, its default); Terraform did not set it, so a finished incident was in it. | `aiops.analyzer_lookback`, optional, `10m` if left out, passed as `-lookback`. The guide says how to space incidents. |
+| Tempo was OOMKilled after about 80 minutes of load; the analyzer got no traces for one incident (and diagnosed Tempo itself correctly: `tempo / memory_leak`). | `values/tempo.yaml` limited it to 1Gi.                                                                                                               | `aiops.tempo_memory_limit`, optional, `2Gi` if left out.                                                              |
+
+Both are optional fields with defaults, so a project's existing `terraform.tfvars` keeps working after the merge. A
+shorter lookback is not free: a slow cause that began more than 10 minutes before the first alert (a memory leak
+filling up for an hour) is outside the window, but its metrics still show the trend inside it. The diagnosis quality
+itself (the model blamed the caller instead of the failing callee in three of seven) is tuning, in the project that
+has the recordings.

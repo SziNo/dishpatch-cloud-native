@@ -54,9 +54,15 @@ Why only the new ones (the live test, P7): an incident that began while an earli
 the same group; with the old alerts in it, the window was anchored on the old first alert, and the new cause (a
 deploy minutes later) looked like it came after the incident had started.
 
-**The window** runs from 30 minutes before the group's first alert (`-lookback`) to now, in the namespaces the alerts
-name (`namespace`, `k8s_namespace_name`) and their services. The rules then look 15 minutes back from the first alert
-for the changes that matter; the extra time gives what ran before.
+**The window** runs from 10 minutes before the group's first alert (`-lookback`, set by `aiops.analyzer_lookback`;
+the binary's own default is 30 minutes) to now, in the namespaces the alerts name (`namespace`, `k8s_namespace_name`)
+and their services. The rules then look back from the first alert for the changes that matter; the extra time gives
+what ran before.
+
+Why 10 minutes (Dishpatch's live session, 2026-12-30): with 30, two incidents started a few minutes apart shared
+their evidence, and the model blamed the second on the first one's finished errors. When you test incidents one
+after the other, wait at least the lookback after the previous one's alerts have resolved, not after its fault was
+switched off: alerts take a few minutes to resolve.
 
 **Every source is optional.** A source that is not configured, or fails, becomes a warning in the result, and the
 analysis goes on with the rest. Without Tempo there is no topology; without Kubernetes no deploys; the rules still

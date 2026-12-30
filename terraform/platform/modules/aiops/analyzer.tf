@@ -233,6 +233,8 @@ resource "kubernetes_deployment_v1" "analyzer" {
             "-method", var.settings.model_calls_per_hour > 0 ? "model" : "rules",
             "-model-id", var.settings.bedrock_model_id,
             "-max-calls-per-hour", tostring(var.settings.model_calls_per_hour),
+            # Evidence from this long before the first alert: short enough that a finished incident stays out
+            "-lookback", var.settings.analyzer_lookback,
             # P5b: every analysis' snapshot and diagnosis saved (scripts/aiops-snapshot.sh downloads them)
             "-record", "/var/lib/analyzer/snapshots",
             "-keep-snapshots", "30",

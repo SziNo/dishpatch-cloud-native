@@ -1,13 +1,13 @@
 # chart: https://grafana-community.github.io/helm-charts tempo tempo_chart_version   (CI renders it with this file: .github/scripts/render-external-charts.sh)
-# Tempo in one pod (the chart's only mode), the traces on its gp3 volume. Retention, volume size and the
-# remote-write address come from Terraform (tempo.tf: set).
+# Tempo in one pod (the chart's only mode), the traces on its gp3 volume. Retention, volume size, the memory limit
+# and the remote-write address come from Terraform (tempo.tf: set).
 # Check a key against the chart: helm show values grafana-community/tempo --version <v> | grep -n <key>
 
 tempo:
   reportingEnabled: false # no anonymous usage report to Grafana Labs
   resources:
     requests: { cpu: 100m, memory: 256Mi }
-    limits: { memory: 1Gi }
+    limits: { memory: 2Gi } # Terraform sets it (aiops.tempo_memory_limit); 1Gi ran out under steady load
 
   # OTLP is what Beyla and the OpenTelemetry SDKs speak. The chart's Jaeger receivers stay: its Service template
   # reads them (removing them fails the install, live test P7), and an unused port costs nothing.

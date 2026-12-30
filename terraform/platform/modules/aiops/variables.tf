@@ -5,9 +5,11 @@ variable "settings" {
     beyla_chart_version   = string
     trace_retention_hours = number
     tempo_volume_gi       = number
+    tempo_memory_limit    = optional(string, "2Gi")
     analyzer_image        = string # "" = no analyzer (the telemetry alone)
     bedrock_model_id      = string
-    model_calls_per_hour  = number # 0 = the rules alone
+    model_calls_per_hour  = number                  # 0 = the rules alone
+    analyzer_lookback     = optional(string, "10m") # evidence collected from this long before the first alert
     alerts = object({
       error_ratio             = number
       latency_p95_seconds     = number
