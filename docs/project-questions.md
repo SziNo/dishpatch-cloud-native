@@ -392,3 +392,27 @@ app's faults come through a ConfigMap that is outside git, so they stay until th
 scenario on Dishpatch has to be a commit, as a real deploy is.
 
 </details>
+
+## The live session (2026-12-30)
+
+**L.1** Why does Terraform make the faults ConfigMap, and why does it ignore its contents afterwards?
+
+<details><summary>Answer</summary>
+
+The services stop at start when `DISHPATCH_FAULTS_FILE` names no file, so the ConfigMap must exist before the first
+pod. It must stay out of git, or each scenario's switch would show in Argo CD's history, which the analyzer reads as
+"what changed". Terraform makes it once, empty, before Argo CD starts the services, and `ignore_changes = [data]` lets
+the scenario scripts write it without the next apply putting `{}` back.
+
+</details>
+
+**L.2** A Helm release failed in the middle of an apply, and the next run said the name was in use. Why, and what
+fixes it?
+
+<details><summary>Answer</summary>
+
+The release was created in the cluster with a failed status, but Terraform did not save it in its state. The next plan
+wants to create it again, and Helm refuses a name that is taken. `helm list -A -a` shows it, `terraform state list`
+does not; `helm uninstall <name> -n <namespace>` removes it, then the apply creates it cleanly.
+
+</details>

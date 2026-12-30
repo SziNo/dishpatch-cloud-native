@@ -7,7 +7,7 @@
 #                                   same user names and groups, the password of dishpatch/load (never printed)
 #   2. their rows in the database   seed-demo made them with Keycloak's `sub`; the Job k8s/jobs/link-demo-users
 #                                   gives them Cognito's (it cannot be chosen), so the staff keep their restaurants
-#   3. the faults ConfigMap         empty ({}), outside git: the scenarios change it (k8s/apps/dishpatch says why)
+#   3. the faults ConfigMap         only if missing: terraform/app makes it (faults.tf), outside git
 #   4. the frontend deploy's values in GitHub (scripts/dishpatch-github-values.sh), then its first run
 #
 # Usage:  ./scripts/dishpatch-prepare.sh
@@ -73,8 +73,9 @@ info "$linked rows linked (0 on a second run: they were linked before)"
 
 # ---------- 3. The faults ConfigMap ----------
 log "3. The faults ConfigMap (empty, outside git)"
+# terraform/app makes it (faults.tf), before the first pod; this is only the fallback for a build made before that.
 if kubectl -n "$NS" get configmap faults > /dev/null 2>&1; then
-  info "it exists: left as it is (a scenario may be running)"
+  info "it exists (terraform/app made it): left as it is (a scenario may be running)"
 else
   kubectl -n "$NS" create configmap faults --from-file=faults.json="$REPO_ROOT/apps/dishpatch/faults/faults.json" > /dev/null
   info "created from apps/dishpatch/faults/faults.json ({})"

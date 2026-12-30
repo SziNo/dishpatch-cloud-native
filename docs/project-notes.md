@@ -896,3 +896,22 @@ script tested with `jq` on the catalog's `payment-down`. Prettier on the runbook
   fallback is a drop in Alloy, upstream);
 - `dishpatch_faults_active` absent in Prometheus;
 - an app alert's diagnosis with logs and traces collected (`collected` in `aiops-snapshot.sh diagnoses`).
+
+## The live session (2026-12-30): what it found, as it goes
+
+Written during the session; the full account (scores, cost) comes at its end.
+
+| Found                                                                                                     | Where it was fixed                                                                                                                            |
+| --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gh variable set` without `--repo` wrote into the upstream template (two remotes)                         | the EKS template: `gh_repo` from `origin`, `GH_REPO` exported (#44 there, merged here as #22)                                                 |
+| Karpenter's Helm release refused by the LB Controller's webhook (no endpoints yet)                        | the EKS template: Karpenter, observability and GitOps `depends_on` the controller (#45, here #23); the failed release was uninstalled by hand |
+| the Beyla chart's download: 503, then a timeout, for a few minutes                                        | nothing to fix: an outage of GitHub's download servers; the README will say what to do                                                        |
+| the smoke test hung: it called the internal NLB from the laptop, with no timeout                          | the EKS template: an internal NLB is called from a pod, 10 seconds a try (#46, here #24)                                                      |
+| `demo-image` failed once: `docker logs \| grep -q` under pipefail (SIGPIPE)                               | the AIOps template: read first, then grep (#21 there, here #25)                                                                               |
+| all eight pods crashed: the faults ConfigMap did not exist yet (`DISHPATCH_FAULTS_FILE` must name a file) | here: `terraform/app/faults.tf` makes it empty before the first pod, then never touches it (`ignore_changes`); prepare only falls back        |
+| `kubectl exec ... printenv` in the checklist: the images have no shell                                    | `docs/live-test.md` reads the variable from the pod's spec                                                                                    |
+
+**Why the ConfigMap is in Terraform and not a hook in git:** a PreSync Job would need a kubectl image (one more pinned
+image, a Role and a ServiceAccount), and the ConfigMap itself as a hook would be written back to `{}` at every Argo CD
+sync, so a deploy in the middle of a scenario would switch its faults off. Terraform makes it once and ignores its
+contents; Argo CD never sees it, so its changes stay out of the change feed.
