@@ -18,6 +18,7 @@ resource "helm_release" "tempo" {
   set = [
     { name = "tempo.retention", value = "${var.settings.trace_retention_hours}h" },
     { name = "persistence.size", value = "${var.settings.tempo_volume_gi}Gi" },
+    { name = "tempo.resources.limits.memory", value = var.settings.tempo_memory_limit },
     { name = "tempo.metricsGenerator.remoteWriteUrl", value = local.prometheus_write },
   ]
 

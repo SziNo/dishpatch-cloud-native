@@ -22,9 +22,14 @@ variable "aiops" {
     beyla_chart_version   = string
     trace_retention_hours = number
     tempo_volume_gi       = number
-    analyzer_image        = string # ghcr.io/<owner>/<repo>/analyzer:<git sha> (analyzer-image.yml); "" = no analyzer
-    bedrock_model_id      = string # the model the analyzer may call, e.g. the EU inference profile of Amazon Nova Lite
-    model_calls_per_hour  = number # the live analysis' model budget; 0 = the rules alone, no Bedrock call at all
+    # Tempo's memory limit; 1Gi ran out after about 80 minutes of steady load (live session 2026-12-30)
+    tempo_memory_limit   = optional(string, "2Gi")
+    analyzer_image       = string # ghcr.io/<owner>/<repo>/analyzer:<git sha> (analyzer-image.yml); "" = no analyzer
+    bedrock_model_id     = string # the model the analyzer may call, e.g. the EU inference profile of Amazon Nova Lite
+    model_calls_per_hour = number # the live analysis' model budget; 0 = the rules alone, no Bedrock call at all
+    # How far back before the first alert the analyzer collects evidence. Shorter = an earlier, finished incident
+    # stays out of the next one's evidence (live session 2026-12-30: 30m mixed two incidents together).
+    analyzer_lookback = optional(string, "10m")
     alerts = object({
       error_ratio             = number # the share of failing requests that alerts (0.05 = 5 %)
       latency_p95_seconds     = number # the p95 latency floor: slower than this ...
@@ -61,6 +66,16 @@ variable "aiops" {
   validation {
     condition     = can(regex("^[a-z0-9.:-]+$", var.aiops.bedrock_model_id))
     error_message = "aiops.bedrock_model_id must look like a Bedrock model or inference profile ID, e.g. eu.amazon.nova-lite-v1:0."
+  }
+
+  validation {
+    condition     = can(regex("^[0-9]+[smh]$", var.aiops.analyzer_lookback))
+    error_message = "aiops.analyzer_lookback must be a duration like 10m or 1h."
+  }
+
+  validation {
+    condition     = can(regex("^[0-9]+(Mi|Gi)$", var.aiops.tempo_memory_limit))
+    error_message = "aiops.tempo_memory_limit must be a size like 2Gi or 1536Mi."
   }
 
   validation {
