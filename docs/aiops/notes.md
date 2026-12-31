@@ -435,3 +435,23 @@ The README got "When something goes wrong" (the AIOps layer's own cases: inciden
 node emptying read as an incident, Tempo out of memory, no diagnosis; the platform's own are in the upstream README)
 and "The twelve factors": the platform's table, the same as upstream's, and what the AIOps layer adds, the analyzer
 as a twelve-factor app among them. No code changed.
+
+## The first tuning, on Dishpatch's seven recordings (2026-12-31)
+
+The live diagnoses of Dishpatch's seven incidents scored 21.0 on average, the rules alone 5.3, the naive method 17.3:
+the rules ranked the caller first, and the model followed their ranking. What was wrong, all general:
+
+| Found                                                                                                      | Fix                                                                                                   |
+| ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| the logs named the services `api`, `payment-provider` (the container), the traces and alerts `dishpatch-*` | one name per service: logs joined to their span's service by `trace_id` and `span_id`, else by suffix |
+| the payment provider's normal declines (402) were failed client spans: the api looked broken everywhere    | a 4xx answer is no fault (408 and 429 are)                                                            |
+| a call to a provider that was down failed in the api's client span: the api was blamed                     | a call with no answer, or a 5xx, 499 or empty one, is the callee's; the deepest failing service wins  |
+| the load generator's failed and slow requests made it a candidate                                          | an outside client's root span counts for no one                                                       |
+| one slow request made a service "the slowest"                                                              | 2 seconds of own time at least; signals far from every alert count half                               |
+| a circuit breaker's alert fires on the api, about the provider                                             | the `dependency` label                                                                                |
+| `InfoInhibitor` alone made an incident                                                                     | `Watchdog` and `InfoInhibitor` are dropped                                                            |
+
+The prompt got the call direction, outside clients and stale errors as rules, and the list of who calls whom. After:
+the rules 55.1, the model 53.1, the right service first in all seven. Seven incidents are a small dev set; the next
+live run's incidents, which the tuning has not seen, are the real test. Tests: `internal/pipeline/rules_test.go`,
+each pattern cut down to the spans that decide it.

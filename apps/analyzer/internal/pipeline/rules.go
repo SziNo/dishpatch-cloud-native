@@ -15,6 +15,10 @@ import (
 // lookback is how far before the first alert a change or an error still counts as a possible cause.
 const lookback = 15 * time.Minute
 
+// minSlow is the own time in slow traces below which slowness is no sign: one slow request in a window of normal ones
+// is background (Dishpatch: one 1.1-second order made the api the "slowest" service of a stuck worker's incident).
+const minSlow = 2 * time.Second
+
 // Evidence is one fact a diagnosis rests on. The ids are cited in diagnosis.Cause.Evidence.
 type Evidence struct {
 	ID      string
@@ -65,6 +69,7 @@ type candidate struct {
 
 // Rules is steps 1-3 of the design: one case per snapshot, the topology and the changes, a ranking by rules.
 func Rules(inc *model.Incident) Result {
+	inc = canonical(inc)
 	var r Result
 	d := diagnosis.Diagnosis{Format: diagnosis.Format, Incident: inc.ID, Verdict: "no_incident", Confidence: 0.7}
 	addEvidence := func(kind, service string, at time.Time, text string) string {
@@ -165,11 +170,29 @@ func Rules(inc *model.Incident) Result {
 		}
 	}
 
+	known := map[string]bool{}
+	for _, t := range inc.Traces {
+		for _, s := range t.Spans {
+			known[s.Service] = true
+		}
+	}
+	for _, a := range alerts {
+		known[a.Service] = true
+	}
+
 	// Step 2c: the signals of each service: its alerts, its error logs, where errors start in traces, slow spans.
 	for _, a := range alerts {
-		c := get(a.Service)
+		// An alert measured on one service about another one it depends on (a circuit breaker opened towards the
+		// payment provider, measured in the api) names that one in a "dependency" label: it counts for that one.
+		service, text := a.Service, fmt.Sprintf("alert %s fired on %s", a.Name, a.Service)
+		if dep := a.Labels["dependency"]; dep != "" {
+			if d := resolveService(dep, known); d != "" && d != a.Service {
+				service, text = d, fmt.Sprintf("alert %s fired on %s about its dependency %s", a.Name, a.Service, d)
+			}
+		}
+		c := get(service)
 		c.alerts = append(c.alerts, a)
-		c.evidence = append(c.evidence, addEvidence("alert", a.Service, a.FiredAt, fmt.Sprintf("alert %s fired on %s", a.Name, a.Service)))
+		c.evidence = append(c.evidence, addEvidence("alert", service, a.FiredAt, text))
 		sign(c, a.FiredAt)
 	}
 	logEvidence := map[string]int{}
@@ -189,18 +212,20 @@ func Rules(inc *model.Incident) Result {
 	for _, t := range inc.Traces {
 		if t.Why == "failed" {
 			if s, ok := deepestError(t); ok {
-				c := get(s.Service)
-				c.errorOrig++
-				sign(c, s.Start)
-				if !traceEvidence[s.Service] {
-					traceEvidence[s.Service] = true
-					c.evidence = append(c.evidence, addEvidence("trace", s.Service, s.Start,
-						fmt.Sprintf("errors start in %s (%s), trace %s", s.Service, s.Name, t.ID)))
+				service, text := errorOrigin(t, s, known)
+				if service != "" {
+					c := get(service)
+					c.errorOrig++
+					sign(c, s.Start)
+					if !traceEvidence[service] {
+						traceEvidence[service] = true
+						c.evidence = append(c.evidence, addEvidence("trace", service, s.Start, text+", trace "+t.ID))
+					}
 				}
 			}
 		}
 		if t.Why == "slow" {
-			for service, self := range selfTimes(t) {
+			for service, self := range selfTimes(t, known) {
 				get(service).selfSlow += self
 			}
 		}
@@ -212,11 +237,21 @@ func Rules(inc *model.Incident) Result {
 	for _, c := range cands {
 		totalErrors += c.errorLogs
 		totalOrig += c.errorOrig
-		if c.selfSlow > 0 && (slowest == nil || c.selfSlow > slowest.selfSlow) {
+		if c.selfSlow >= minSlow && (slowest == nil || c.selfSlow > slowest.selfSlow) {
 			slowest = c
 		}
 	}
+	// The service whose errors started first: errors spread from the cause to the others, rarely the other way.
+	var firstErr *candidate
 	for _, c := range cands {
+		if hasErrors(c) && !c.firstSign.IsZero() && (firstErr == nil || c.firstSign.Before(firstErr.firstSign)) {
+			firstErr = c
+		}
+	}
+	for _, c := range cands {
+		if c == firstErr {
+			c.score++
+		}
 		names := map[string]bool{}
 		for _, a := range c.alerts {
 			names[a.Name] = true
@@ -237,14 +272,30 @@ func Rules(inc *model.Incident) Result {
 		case "unhealthy":
 			c.score += 0.5
 		}
+		// Errors count fully where the incident is: in a service that alerts, or one called by a service that alerts.
+		// Elsewhere they are background (a service that always fails a little) and count half.
+		weight := 0.5
+		if len(c.alerts) > 0 {
+			weight = 1
+		}
+		for caller := range c.calledBy {
+			if cc := cands[caller]; cc != nil && len(cc.alerts) > 0 {
+				weight = 1
+			}
+		}
 		if totalOrig > 0 {
-			c.score += 2 * float64(c.errorOrig) / float64(totalOrig)
+			c.score += weight * 2 * float64(c.errorOrig) / float64(totalOrig)
 		}
 		if totalErrors > 0 {
-			c.score += 1.5 * float64(c.errorLogs) / float64(totalErrors)
+			c.score += weight * 1.5 * float64(c.errorLogs) / float64(totalErrors)
 		}
 		if c == slowest {
-			c.score += 2
+			// Slow traces are sampled all the time; slowness far from every alert is mostly background.
+			if weight == 1 {
+				c.score += 2
+			} else {
+				c.score += 0.5
+			}
 		}
 		// Downstream of the others: a service called by the ones that alert, with signs of its own.
 		if hasOwnSigns(c) {
@@ -253,6 +304,27 @@ func Rules(inc *model.Incident) Result {
 					c.score++
 					break
 				}
+			}
+		}
+		// The call direction: errors flow up the calls. A service with signs of its own that calls another one with
+		// signs of its own is more likely the victim than the cause; the deepest one with signs is the likely cause.
+		if hasErrors(c) {
+			sickCallee, sickCaller := false, false
+			for callee := range c.callsInto {
+				if cc := cands[callee]; cc != nil && hasErrors(cc) {
+					sickCallee = true
+				}
+			}
+			for caller := range c.calledBy {
+				if cc := cands[caller]; cc != nil && (hasErrors(cc) || len(cc.alerts) > 0) {
+					sickCaller = true
+				}
+			}
+			switch {
+			case sickCallee:
+				c.score -= 1.5
+			case sickCaller:
+				c.score += 2
 			}
 		}
 	}
@@ -270,6 +342,9 @@ func Rules(inc *model.Incident) Result {
 	for _, c := range ranked {
 		category, action := classify(c, slowest)
 		cand := Candidate{Service: c.service, Score: c.score, Category: category, Action: action, From: c.firstSign, Evidence: c.evidence}
+		if cand.From.IsZero() {
+			cand.From = start // only slowness in sampled traces: no time of its own, the incident's start
+		}
 		if c.deploy != nil {
 			t := c.deploy.Time
 			cand.From, cand.Deploy = t, &t
@@ -362,30 +437,99 @@ func explain(c *candidate, category string) string {
 	return fmt.Sprintf("%s (%s): %s.", c.service, category, strings.Join(parts, "; "))
 }
 
+// hasErrors: errors of its own (failed spans that start in it, error logs, a crash or an OOM), not just slowness.
+func hasErrors(c *candidate) bool {
+	return c.errorOrig > 0 || c.errorLogs > 0 || c.event == "oom" || c.event == "crash"
+}
+
 func hasOwnSigns(c *candidate) bool {
-	return c.errorOrig > 0 || c.errorLogs > 0 || c.selfSlow > 0 || c.event != ""
+	return c.errorOrig > 0 || c.errorLogs > 0 || c.selfSlow >= minSlow || c.event != ""
+}
+
+// errorOrigin: the service a failed trace's error belongs to, and the evidence text. Usually the deepest failed span's
+// own service. But a client call that failed with no answer at all (no span of the callee: it was down, refused or
+// timed out) is the callee's error, not the caller's: the call direction (Dishpatch's live session: the api was
+// blamed for the payment provider being down). And a failed call of an outside client (a load generator, a browser:
+// the trace's root, calling an address that is none of the services) is a symptom: it counts for no one.
+func errorOrigin(t model.Trace, s model.Span, known map[string]bool) (string, string) {
+	if s.Kind != "client" {
+		return s.Service, fmt.Sprintf("errors start in %s (%s)", s.Service, s.Name)
+	}
+	var child *model.Span
+	for i := range t.Spans {
+		if t.Spans[i].ParentID == s.ID {
+			child = &t.Spans[i]
+			break
+		}
+	}
+	if child == nil {
+		if p := peerService(s, known); p != "" && p != s.Service {
+			return p, fmt.Sprintf("calls from %s to %s fail without an answer (%s)", s.Service, p, s.Name)
+		}
+	} else if code := statusCode(*child); child.Service != s.Service && (code >= 500 || code == 499 || code == 0) {
+		// The callee answered with a server error without marking its span, or never finished its answer (499: the
+		// caller gave up waiting, 0: no answer recorded): its fault all the same. A 2xx or 4xx answer that the caller
+		// still failed on stays the caller's.
+		return child.Service, fmt.Sprintf("calls from %s to %s fail (%s answered %d)", s.Service, child.Service, child.Name, code)
+	}
+	if s.ParentID == "" {
+		return "", "" // an outside client's failed call: a symptom only, the services' own spans show the cause
+	}
+	return s.Service, fmt.Sprintf("errors start in %s (%s)", s.Service, s.Name)
 }
 
 // deepestError: the failed span none of whose children failed: where the error starts.
 func deepestError(t model.Trace) (model.Span, bool) {
 	failedChild := map[string]bool{}
 	for _, s := range t.Spans {
-		if s.Error && s.ParentID != "" {
+		if isFault(s) && s.ParentID != "" {
 			failedChild[s.ParentID] = true
 		}
 	}
 	var best model.Span
 	found := false
 	for _, s := range t.Spans {
-		if s.Error && !failedChild[s.ID] && (!found || s.Start.Before(best.Start)) {
+		if isFault(s) && !failedChild[s.ID] && (!found || s.Start.Before(best.Start)) {
 			best, found = s, true
 		}
 	}
 	return best, found
 }
 
-// selfTimes: each service's own time in a trace, its spans' durations minus their children's.
-func selfTimes(t model.Trace) map[string]time.Duration {
+// isFault: a failed span that is a fault of the system. A 4xx answer (a declined card, a missing page, a bad request)
+// is marked as an error on the client side, but it is the request's problem, not a broken service: in Dishpatch the
+// payment provider's normal declines (402) made the api look broken in every incident. A timeout (408) and a
+// throttle (429) stay faults.
+func isFault(s model.Span) bool {
+	if !s.Error {
+		return false
+	}
+	code := statusCode(s)
+	return code < 400 || code >= 500 || code == 408 || code == 429
+}
+
+// statusCode: the span's HTTP status, 0 when it has none.
+func statusCode(s model.Span) int {
+	for _, key := range []string{"http.response.status_code", "http.status_code"} {
+		code := 0
+		switch v := s.Attributes[key].(type) {
+		case float64:
+			code = int(v)
+		case int:
+			code = v
+		case string:
+			_, _ = fmt.Sscanf(v, "%d", &code)
+		}
+		if code != 0 {
+			return code
+		}
+	}
+	return 0
+}
+
+// selfTimes: each service's own time in a trace, its spans' durations minus their children's. An outside client's
+// root span (a load generator calling the public address) is left out: its own time is the way in, not a service.
+func selfTimes(t model.Trace, known map[string]bool) map[string]time.Duration {
 	children := map[string]time.Duration{}
 	for _, s := range t.Spans {
 		if s.ParentID != "" {
@@ -394,6 +538,9 @@ func selfTimes(t model.Trace) map[string]time.Duration {
 	}
 	out := map[string]time.Duration{}
 	for _, s := range t.Spans {
+		if s.ParentID == "" && s.Kind == "client" && peerService(s, known) == "" {
+			continue
+		}
 		if self := s.Duration - children[s.ID]; self > 0 {
 			out[s.Service] += self
 		}

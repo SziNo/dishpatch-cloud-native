@@ -46,7 +46,10 @@ Rules:
 5. "action" (the one first step) is one of: %s.
 6. "evidence" lists only ids that appear below, the ones your conclusion rests on.
 7. Alerts are often symptoms. The cause is usually where errors or slowness start: the deepest failing span, a deploy just before the first alert, a process that started during the window, a resource the others share.
-8. A confident wrong answer is worse than an uncertain one. If you know the service but not the kind, use "unknown" and a low confidence. If nothing shows a real problem, answer "no_incident" with no causes.`
+8. Errors flow up the calls. When a service fails because a service it calls fails (its calls to it error, time out or get no answer; its alert is about that dependency, like a circuit breaker opening), the called service is the cause and the caller is a symptom, even if the caller has more alerts and more error lines. The service an alert fires on is where it was measured, not always where the problem is.
+9. A load generator, a browser or another outside client is never the cause: its failed requests only show that the services failed.
+10. Errors that started before the first alert and stopped before it belong to something earlier, not to this incident.
+11. A confident wrong answer is worse than an uncertain one. If you know the service but not the kind, use "unknown" and a low confidence. If nothing shows a real problem, answer "no_incident" with no causes.`
 
 type modelAnswer struct {
 	Verdict    string  `json:"verdict"`
@@ -65,6 +68,7 @@ type modelAnswer struct {
 // rules' diagnosis only if it is valid. Every failure (the call, the JSON, an unknown service, an invented evidence
 // id) falls back to the rules, with the reason.
 func WithModel(ctx context.Context, inc *model.Incident, m llm.Model, opt ModelOptions) ModelResult {
+	inc = canonical(inc) // one name per service in the prompt too
 	rules := Rules(inc)
 	res := ModelResult{Result: rules}
 	if len(inc.Alerts) == 0 {
@@ -111,6 +115,15 @@ func buildPrompt(inc *model.Incident, rules Result, opt ModelOptions) (string, m
 	}
 	if !deploys {
 		b.WriteString("- none\n")
+	}
+
+	b.WriteString("\nWho calls whom (from the traces):\n")
+	if edges := callEdges(inc); len(edges) > 0 {
+		for _, e := range edges {
+			fmt.Fprintf(&b, "- %s\n", safe(e, 120))
+		}
+	} else {
+		b.WriteString("- not known\n")
 	}
 
 	b.WriteString("\nCandidates, ranked by rules (the rules can be wrong):\n")
@@ -244,3 +257,25 @@ func sortedAlerts(alerts []model.Alert) []model.Alert {
 }
 
 func clamp(v float64) float64 { return math.Max(0, math.Min(1, v)) }
+
+// callEdges: "caller -> callee" for every pair of services one span of the other's calls, sorted.
+func callEdges(inc *model.Incident) []string {
+	seen := map[string]bool{}
+	for _, t := range inc.Traces {
+		byID := map[string]model.Span{}
+		for _, s := range t.Spans {
+			byID[s.ID] = s
+		}
+		for _, s := range t.Spans {
+			if p, ok := byID[s.ParentID]; ok && p.Service != s.Service && p.Service != "" && s.Service != "" {
+				seen[p.Service+" -> "+s.Service] = true
+			}
+		}
+	}
+	edges := make([]string, 0, len(seen))
+	for e := range seen {
+		edges = append(edges, e)
+	}
+	slices.Sort(edges)
+	return edges
+}

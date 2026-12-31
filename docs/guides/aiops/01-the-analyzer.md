@@ -41,7 +41,12 @@ flowchart LR
 ### Step 1: the case
 
 A snapshot is one window, so its alerts are one case. They are sorted by the time they fired; with no alert at all,
-the answer is "no incident". (Grouping alerts of several incidents in a live stream comes with the webhook, phase P5.)
+the answer is "no incident". `Watchdog` and `InfoInhibitor` are dropped first: they fire by design.
+
+**One name per service.** Telemetry often names a service twice: its SDK reports `shop-api` in traces and alerts, the
+log collector `api` (the container). A log line that carries its trace and span id belongs to that span's service;
+what no log joins, the name joins when exactly one trace or alert name ends in `-api`. Without this, a service's
+signals were split between two candidates (Dishpatch, 2026-12-30). (Grouping alerts of several incidents in a live stream comes with the webhook, phase P5.)
 
 ### Step 2: the topology and the changes
 
@@ -63,8 +68,20 @@ Every service collects points from its signals:
 | it started during the window, and has no alert of its own     | 2.5                   | a job using a shared resource: the others' slowness is its |
 | failed traces in which its span is the deepest error          | up to 2 (its share)   | the error starts there; the callers only pass it on        |
 | error log lines                                               | up to 1.5 (its share) | the service itself says something is wrong                 |
-| the most own time in slow traces                              | 2                     | the slowness is spent there                                |
+| the most own time in slow traces (2 seconds at least)         | 2                     | the slowness is spent there                                |
 | called by an alerting service, with signs of its own          | 1                     | the cause is usually downstream of the symptoms            |
+| errors of its own, called by a failing service                | 2                     | the deepest failing service: errors flow up the calls      |
+| errors of its own, but it calls a failing service             | -1.5                  | more likely the victim than the cause                      |
+| its errors started first                                      | 1                     | errors spread from the cause to the others                 |
+
+**What counts as an error.** A failed span counts for its service, with three exceptions. A 4xx answer is not a fault
+(a declined card, a missing page), except 408 and 429. A client call that got no answer (no span of the callee, or the
+callee answered 5xx, 499 or nothing) is the callee's error. An outside client's root span (a load generator calling the
+public address) counts for no one: it only saw the failures. Errors and slowness of a service that neither alerts nor
+is called by one that alerts count half (slowness a quarter): they are background.
+
+**An alert about a dependency.** An alert measured on one service about another (a circuit breaker towards the payment
+provider, measured in the api) can name it in a `dependency` label; it then counts for that one.
 
 The service with the most points is the cause. Its signals pick the category and the first step (a deploy of a new
 version: `bad_release` and `rollback`; an OOMKill: `memory_leak` and `restart`; a newcomer: `resource_contention` and
@@ -72,8 +89,9 @@ version: `bad_release` and `rollback`; an OOMKill: `memory_leak` and `restart`; 
 "cause" alert; its deploy is the guilty one. Every signal used becomes a piece of evidence with an id, cited by the
 cause.
 
-The points are a first guess, written before any recorded collection was scored. They are tuned on the `dev` set of
-real recordings, never on `holdout`.
+The points were a first guess, written before any recorded collection was scored; the error rules and the last three
+rows came from the first tuning on Dishpatch's seven live recordings (2026-12-31: the rules' average went from 5.3 to
+55.1, the model's from 21.0 to 53.1). They are tuned on the `dev` set of real recordings, never on `holdout`.
 
 ### The score
 
