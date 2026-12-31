@@ -83,15 +83,29 @@ is called by one that alerts count half (slowness a quarter): they are backgroun
 **An alert about a dependency.** An alert measured on one service about another (a circuit breaker towards the payment
 provider, measured in the api) can name it in a `dependency` label; it then counts for that one.
 
-The service with the most points is the cause. Its signals pick the category and the first step (a deploy of a new
-version: `bad_release` and `rollback`; an OOMKill: `memory_leak` and `restart`; a newcomer: `resource_contention` and
-`stop_job`; a slow service that only answers calls: `slow_responses` and `contact_provider`). Its earliest alert is the
+The service with the most points is the cause. Its signals pick the category and the first step, in this order: a
+deploy of a new version (`bad_release`, `rollback`) or of a setting (`bad_configuration`); an OOMKill (`memory_leak`,
+`restart`); a crash (`unavailable`); a newcomer (`resource_contention`, `stop_job`); then **the words of its alerts'
+names** (split at capitals: `DatabasePoolExhausted` is "database pool exhausted"):
+
+| Words in the alert names                            | Category              | First step         |
+| --------------------------------------------------- | --------------------- | ------------------ |
+| pool exhausted, full, starved; too many connections | `connection_leak`     | `restart`          |
+| dead letter, poison                                 | `bad_input`           | `remove_bad_input` |
+| falling behind, stuck, stalled, not processing      | `stuck_work`          | `restart`          |
+| backlog, messages old, start late, lag              | `slow_processing`     | `scale_out`        |
+| slow query                                          | `slow_query`          | `fix_code`         |
+| connections unstable, dropped; reconnect            | `dropped_connections` | `restart`          |
+
+With none of them, **the answers**: when most of its failures are calls that got no answer or its own 502, 503 and
+504, it is `unavailable`; other errors are `errors`; the slowest service is `slow_responses` (`contact_provider` when
+it only answers calls). Its earliest alert is the
 "cause" alert; its deploy is the guilty one. Every signal used becomes a piece of evidence with an id, cited by the
 cause.
 
 The points were a first guess, written before any recorded collection was scored; the error rules and the last three
 rows came from the first tuning on Dishpatch's seven live recordings (2026-12-31: the rules' average went from 5.3 to
-55.1, the model's from 21.0 to 53.1). They are tuned on the `dev` set of real recordings, never on `holdout`.
+55.1, the model's from 21.0 to 53.1; the categories from alert words and answers then took both to 81.0). They are tuned on the `dev` set of real recordings, never on `holdout`.
 
 ### The score
 

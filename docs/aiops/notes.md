@@ -455,3 +455,20 @@ The prompt got the call direction, outside clients and stale errors as rules, an
 the rules 55.1, the model 53.1, the right service first in all seven. Seven incidents are a small dev set; the next
 live run's incidents, which the tuning has not seen, are the real test. Tests: `internal/pipeline/rules_test.go`,
 each pattern cut down to the spans that decide it.
+
+## The second tuning: the kind of problem (2026-12-31)
+
+After the first tuning the right service was first everywhere, but the kind was mostly `errors`: the truth said
+`unavailable`, `stuck_work`, `slow_processing`, `connection_leak`. The recordings had no worker metrics to tell these
+apart, but two general signals were there:
+
+- **The alert names.** People name alerts with the common words of operations (`DatabasePoolExhausted`,
+  `DeliveriesFallingBehind`, `QueueMessagesOld`); split at the capitals, a short list of words maps to a category
+  (guide 01, "Step 3"). An app that names its alerts that way gets the right kind for free.
+- **The answers.** Calls that get no answer and 502/503/504 mean the service is not there (`unavailable`); 500s mean
+  it is there and fails (`errors`).
+
+The prompt now explains every category in one line and asks the model to keep the rules' guess unless the evidence
+shows another kind. After: the rules 81.0, the model 81.0 (7 calls, under a tenth of a cent), the right service and
+kind in all seven except two-faults' second fault, whose alert was in another alert group and so not in the recording.
+The word list is general, but it was checked on seven incidents only: the next live run tells whether it holds.
