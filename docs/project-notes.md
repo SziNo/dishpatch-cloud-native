@@ -1034,3 +1034,50 @@ the scenario script now saves the other groups' diagnoses, and a next run shows 
 
 This app's alert names did not change: they already used the usual words. The next live run is the real test: its
 incidents were never seen by the tuning.
+
+## The third build: the eight incidents the tuning had not seen (2026-12-31)
+
+**The build:** 35 minutes, no error; the smoke test 12/12; the tuned analyzer's image (`analyzer:ec73694`, set in
+`terraform/platform/terraform.tfvars`: the image of the earlier builds was still phase A's), the lookback of 10
+minutes from Terraform, the `dependency` label on `PaymentCircuitOpen`. Steady load from 11:58, the incidents in two
+loops, the teardown at about 15:20.
+
+| Incident                  | The truth                 | The live diagnosis                                | Points                                                |
+| ------------------------- | ------------------------- | ------------------------------------------------- | ----------------------------------------------------- |
+| poisoned-dish (first try) | kitchen-worker, bad_input | kitchen-worker, errors                            | not counted: the load did not order the dish at first |
+| restless-connections      | api, dropped_connections  | api, dropped_connections                          | 96.1                                                  |
+| flapping-provider         | payment-provider, errors  | payment-provider, errors                          | 62.2                                                  |
+| slow-list-empty-pool      | api, slow_query           | api, connection_leak                              | 29.0                                                  |
+| creeping-list             | api, slow_query           | api, connection_leak                              | 34.9                                                  |
+| impatient-consumer        | api, connection_leak      | api, errors (another group: api, connection_leak) | 32.7                                                  |
+| memory-leak               | api, memory_leak          | platform, unavailable; 2. api, errors             | 21.1                                                  |
+| slow-memory-leak          | api, memory_leak          | platform, unavailable                             | -23.8                                                 |
+| poisoned-dish (again)     | kitchen-worker, bad_input | kitchen-worker, bad_input                         | 100.0                                                 |
+
+**44.0 on average** (the naive method 39.3): the right service first in seven of eight, the right kind in three. Two
+patterns, each twice: slow queries read as a leak (they exhaust the pool too), and memory leaks blamed on the platform
+(a pod's events no longer matched the service after the first tuning's renaming).
+
+| Found on the day                                                                                           | What was done                                                                  |
+| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| poisoned-dish needs the load to order its dish; the loop did not set it                                    | the scenario script sets it from the page and restarts the load                |
+| 14 poisoned messages stayed in the kitchen's dead-letter queue; `DeadLettersPresent` kept firing           | purged by hand; the script purges the dead-letter queues after every incident  |
+| after memory-leak, the api kept being OOMKilled (the leaked memory stays); the quiet never came            | `kubectl rollout restart deploy/api` by hand; the script restarts after a leak |
+| the build-time diagnosis "beyla, memory_leak" was a real OOMKill of Beyla while Karpenter filled new nodes | a platform item (Beyla's memory limit), in the AIOps template's README         |
+
+## Phase H: the fourth tuning (2026-12-31)
+
+On the eight recordings above, offline, in the AIOps template (its `docs/guides/aiops/09-tuning-on-real-incidents.md`):
+slow database calls in the traces mean `slow_query`; a pod's events matched to their service before the renaming; a
+pool that runs out with fast queries (the service's own error lines) means `connection_leak`; memory words in alert
+names; the slow calls and the pool's errors shown to the model as evidence.
+
+| Recordings  | Live model | Rules after | Model after | Naive |
+| ----------- | ---------- | ----------- | ----------- | ----- |
+| the first 7 | 21.0       | 81.0        | 81.0        | 17.3  |
+| the next 8  | 44.0       | 80.6        | 80.6        | 39.3  |
+
+**All fifteen:** the right service first in all fifteen, the right kind in thirteen (the fast memory leak still reads
+as `unavailable`: no memory numbers per container in the recordings; two-faults' second fault was in another alert
+group). The fourth round used the eight too, so a check on unseen cases needs new incidents: the same faults with
+other timings, or two at once. **Phase G and H are done**; what is left is in the README.

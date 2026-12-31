@@ -463,3 +463,34 @@ its own alert group, so it got its own diagnosis, and it was right. It also expl
 no traces. The template now sets Tempo's memory limit from Terraform (`aiops.tempo_memory_limit`, 2Gi).
 
 </details>
+
+**L.7** On the last day poisoned-dish was recorded twice: first `errors`, then `bad_input`. Which one says something
+about the analyzer?
+
+<details><summary>Answer</summary>
+
+Only the second. The first time, the load did not order the poisoned dish until it was restarted halfway, so the
+dead letters' alert, the signal that says "bad input", fired two minutes after the recording had closed. The analyzer
+answered right on what it had. A test that did not produce its symptoms measures the test, not the analyzer.
+
+</details>
+
+**L.8** After memory-leak was switched off, alerts kept coming and the next incident could not start. Why, and what
+is the same in production?
+
+<details><summary>Answer</summary>
+
+Switching the fault off stops the leak, not its result: the memory already taken stays until the pods restart, so
+they kept being OOMKilled. A person on call does the same first step the diagnosis names (`restart`). Poisoned
+messages in a dead-letter queue are the same: they stay until someone removes them.
+
+</details>
+
+**L.9** The tuned analyzer scores 81 on all fifteen. What number would you quote, and why?
+
+<details><summary>Answer</summary>
+
+The 44 the eight unseen incidents scored live is the honest one for the analyzer as it was then; 81 is what the
+tuned rules score on incidents they were tuned on. How the tuned analyzer does on new incidents is not measured yet.
+
+</details>
