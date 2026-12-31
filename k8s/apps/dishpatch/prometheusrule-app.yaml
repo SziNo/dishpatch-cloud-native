@@ -1,5 +1,6 @@
 # The app's own alerts (apps/dishpatch/alerts/rules.yaml): symptoms only, nothing about the faults. Every alert
-# has one more label than in the source, namespace: dishpatch (the analyzer collects by namespace).
+# has one more label than in the source, namespace: dishpatch (the analyzer collects by namespace), and an alert about
+# a dependency one more, dependency: <its service> (DEPENDENCIES in the script).
 # GENERATED from apps/dishpatch/alerts/rules.yaml by .github/scripts/check-dishpatch-k8s.py --write: do not edit here.
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
@@ -94,6 +95,7 @@ spec:
         severity: critical
         service: dishpatch-api
         namespace: dishpatch
+        dependency: dishpatch-payment-provider
       annotations:
         summary: The API has stopped calling the payment provider
     - alert: OrdersNotPaid
