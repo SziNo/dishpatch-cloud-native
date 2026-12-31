@@ -132,3 +132,38 @@ func TestMetaAlertsAreNoIncident(t *testing.T) {
 		t.Errorf("verdict %q, want no_incident", r.Diagnosis.Verdict)
 	}
 }
+
+// The words of an alert's name say the kind of problem; a service that does not answer is unavailable, not errors.
+func TestCategories(t *testing.T) {
+	for name, want := range map[string]string{
+		"DatabasePoolExhausted":   "connection_leak",
+		"DeliveriesFallingBehind": "stuck_work",
+		"OrdersStartLate":         "slow_processing",
+		"QueueMessagesOld":        "slow_processing",
+		"DeadLettersPresent":      "bad_input",
+		"ApiErrorRateHigh":        "",
+	} {
+		if got, _ := fromAlertNames([]model.Alert{{Name: name}}); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+
+	var traces []model.Trace
+	for i := range 5 {
+		traces = append(traces, model.Trace{ID: string(rune('a' + i)), Why: "failed", Spans: []model.Span{
+			span("s1", "", "shop-api", "POST /orders", "server", true, nil),
+			span("s2", "s1", "shop-api", "POST", "client", true, map[string]any{"server.address": "payments"}),
+		}})
+	}
+	traces = append(traces, model.Trace{ID: "ok", Why: "sample", Spans: []model.Span{
+		span("s1", "", "shop-api", "POST /orders", "server", false, nil),
+		span("s2", "s1", "shop-api", "POST", "client", false, map[string]any{"server.address": "payments"}),
+		span("s3", "s2", "shop-payments", "POST /pay", "server", false, nil),
+	}})
+	inc := &model.Incident{ID: "down", From: at(-600), To: at(300), Traces: traces, Alerts: []model.Alert{
+		{ID: "a1", Name: "PaymentsFailing", Service: "shop-payments", FiredAt: at(10)},
+	}}
+	if c := Rules(inc).Diagnosis.Causes[0]; c.Service != "shop-payments" || c.Category != "unavailable" {
+		t.Errorf("%s %s, want shop-payments unavailable (its callers get no answer)", c.Service, c.Category)
+	}
+}

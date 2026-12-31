@@ -3,6 +3,7 @@ package pipeline
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -65,6 +66,8 @@ type candidate struct {
 	evidence  []string
 	calledBy  map[string]bool
 	callsInto map[string]bool
+	down      int // answers that say it is not there: calls to it with no answer, its own 502, 503, 504
+	failed    int // answers that say it is there but fails: its own 500s
 }
 
 // Rules is steps 1-3 of the design: one case per snapshot, the topology and the changes, a ranking by rules.
@@ -202,6 +205,12 @@ func Rules(inc *model.Incident) Result {
 		}
 		c := get(l.Service)
 		c.errorLogs++
+		switch code := logStatus(l); {
+		case code == 502 || code == 503 || code == 504:
+			c.down++
+		case code >= 500:
+			c.failed++
+		}
 		sign(c, l.Time)
 		if logEvidence[l.Service] < 2 { // two lines per service are enough to show the kind of error
 			logEvidence[l.Service]++
@@ -212,10 +221,15 @@ func Rules(inc *model.Incident) Result {
 	for _, t := range inc.Traces {
 		if t.Why == "failed" {
 			if s, ok := deepestError(t); ok {
-				service, text := errorOrigin(t, s, known)
+				service, text, down := errorOrigin(t, s, known)
 				if service != "" {
 					c := get(service)
 					c.errorOrig++
+					if down {
+						c.down++
+					} else {
+						c.failed++
+					}
 					sign(c, s.Start)
 					if !traceEvidence[service] {
 						traceEvidence[service] = true
@@ -403,6 +417,13 @@ func classify(c, slowest *candidate) (string, string) {
 		return "unavailable", "restart"
 	case c.newcomer && len(c.alerts) == 0:
 		return "resource_contention", "stop_job"
+	}
+	if category, action := fromAlertNames(c.alerts); category != "" {
+		return category, action
+	}
+	switch {
+	case (c.errorOrig > 0 || c.errorLogs > 0) && c.down > c.failed:
+		return "unavailable", "restart" // it does not answer: down, refusing, 503s
 	case c.errorOrig > 0 || c.errorLogs > 0:
 		return "errors", "restart"
 	case c == slowest:
@@ -451,9 +472,10 @@ func hasOwnSigns(c *candidate) bool {
 // timed out) is the callee's error, not the caller's: the call direction (Dishpatch's live session: the api was
 // blamed for the payment provider being down). And a failed call of an outside client (a load generator, a browser:
 // the trace's root, calling an address that is none of the services) is a symptom: it counts for no one.
-func errorOrigin(t model.Trace, s model.Span, known map[string]bool) (string, string) {
+func errorOrigin(t model.Trace, s model.Span, known map[string]bool) (service, text string, down bool) {
 	if s.Kind != "client" {
-		return s.Service, fmt.Sprintf("errors start in %s (%s)", s.Service, s.Name)
+		code := statusCode(s)
+		return s.Service, fmt.Sprintf("errors start in %s (%s)", s.Service, s.Name), code == 502 || code == 503 || code == 504
 	}
 	var child *model.Span
 	for i := range t.Spans {
@@ -464,18 +486,19 @@ func errorOrigin(t model.Trace, s model.Span, known map[string]bool) (string, st
 	}
 	if child == nil {
 		if p := peerService(s, known); p != "" && p != s.Service {
-			return p, fmt.Sprintf("calls from %s to %s fail without an answer (%s)", s.Service, p, s.Name)
+			return p, fmt.Sprintf("calls from %s to %s fail without an answer (%s)", s.Service, p, s.Name), true
 		}
 	} else if code := statusCode(*child); child.Service != s.Service && (code >= 500 || code == 499 || code == 0) {
 		// The callee answered with a server error without marking its span, or never finished its answer (499: the
 		// caller gave up waiting, 0: no answer recorded): its fault all the same. A 2xx or 4xx answer that the caller
 		// still failed on stays the caller's.
-		return child.Service, fmt.Sprintf("calls from %s to %s fail (%s answered %d)", s.Service, child.Service, child.Name, code)
+		return child.Service, fmt.Sprintf("calls from %s to %s fail (%s answered %d)", s.Service, child.Service, child.Name, code),
+			code != 500 && code < 505
 	}
 	if s.ParentID == "" {
-		return "", "" // an outside client's failed call: a symptom only, the services' own spans show the cause
+		return "", "", false // an outside client's failed call: a symptom only, the services' own spans show the cause
 	}
-	return s.Service, fmt.Sprintf("errors start in %s (%s)", s.Service, s.Name)
+	return s.Service, fmt.Sprintf("errors start in %s (%s)", s.Service, s.Name), false
 }
 
 // deepestError: the failed span none of whose children failed: where the error starts.
@@ -619,4 +642,49 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return s[:n] + "..."
+}
+
+// logStatus: the HTTP status a request log line records (a "status" or "status_code" field), 0 when none.
+func logStatus(l model.LogLine) int {
+	for _, key := range []string{"status", "status_code", "http.response.status_code"} {
+		switch v := l.Fields[key].(type) {
+		case float64:
+			return int(v)
+		case int:
+			return v
+		}
+	}
+	return 0
+}
+
+// The words of alert names that tell what kind of problem it is. Alert names are written by people for people
+// (DatabasePoolExhausted, DeliveriesFallingBehind), and their words are the common vocabulary of operations: the
+// first match wins, in this order (a pool running out is a leak before it is errors).
+var alertWords = []struct {
+	pattern          *regexp.Regexp
+	category, action string
+}{
+	{regexp.MustCompile(`\bpool (exhausted|full|starved|saturated)\b|\btoo many connections\b`), "connection_leak", "restart"},
+	{regexp.MustCompile(`\b(dead letters?|poison)\b`), "bad_input", "remove_bad_input"},
+	{regexp.MustCompile(`\b(falling behind|fell behind|stuck|stalled|not processing|not progressing)\b`), "stuck_work", "restart"},
+	{regexp.MustCompile(`\b(backlog|messages old|start late|starts late|lag)\b`), "slow_processing", "scale_out"},
+	{regexp.MustCompile(`\bslow quer(y|ies)\b`), "slow_query", "fix_code"},
+	{regexp.MustCompile(`\b(connections unstable|connections dropp(ed|ing)|reconnect(s|ing)?)\b`), "dropped_connections", "restart"},
+}
+
+var camel = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+
+// fromAlertNames: the kind of problem the candidate's alert names say, "" when none of them says one.
+func fromAlertNames(alerts []model.Alert) (string, string) {
+	var words []string
+	for _, a := range alerts {
+		words = append(words, strings.ToLower(camel.ReplaceAllString(a.Name, "$1 $2")))
+	}
+	text := strings.Join(words, " | ")
+	for _, w := range alertWords {
+		if w.pattern.MatchString(text) {
+			return w.category, w.action
+		}
+	}
+	return "", ""
 }
