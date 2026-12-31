@@ -6,9 +6,11 @@ several .NET services talking over HTTP, queues, a cache and live connections, o
 be switched on from configuration, and a catalog of incidents with their known causes. Here it is **watched, loaded,
 broken and repaired** on a real cluster, and the platform's analyzer is measured and tuned on it.
 
-> **Status:** phases A to E written and built on AWS for the first time on 2026-12-30: the app, the deploy chain and the
-> observation work end to end; the incidents are recorded in the next session ([docs/live-test.md](docs/live-test.md),
-> the findings in [docs/project-notes.md](docs/project-notes.md), "The live session").
+> **Status:** built on AWS twice on 2026-12-30: the app, the deploy chain and the observation work end to end, and
+> seven of the incidents were recorded. The analyzer found the failing service among its first two in all seven, but
+> named it first in only three: phase H tunes it on these recordings, then a next live run checks it
+> ([docs/live-test.md](docs/live-test.md), the results in [docs/project-notes.md](docs/project-notes.md), "The live
+> session").
 
 ## Built on
 
@@ -44,24 +46,29 @@ So nothing can call the API around CloudFront, the cluster needs no public IPv4,
 origin: the Content-Security-Policy says `'self'` and no CORS is needed. Sign-in is Cognito's own page, on its own
 domain, with the code flow and PKCE. The general picture (Gateway API and Ingress, the NLB's two schemes, VPC origins)
 is in [docs/guides/infrastructure/08-gateway-storage-metrics.md](docs/guides/infrastructure/08-gateway-storage-metrics.md),
-"How traffic gets in", once the template's next merge brings it.
+"How traffic gets in".
+
+**Who can sign in:** only the users `scripts/dishpatch-prepare.sh` creates (customers, restaurant staff, couriers, an
+admin). Self-registration is off (`allow_admin_create_user_only`): it is a demo with fake money and fake food, not a
+service open to anyone. Until the frontend deploy has run once, the CloudFront address answers `AccessDenied`: the
+bucket is still empty.
 
 ## Phases
 
-| Phase | What                                                                                                         | Status |
-| ----- | ------------------------------------------------------------------------------------------------------------ | ------ |
-| 0     | the repository (the upstream link), this README, the project's docs, the plan                                | done   |
-| A     | the application in `apps/dishpatch/` (from dishpatch `592663b`), its CI, images on GHCR, the required checks | done   |
-| B     | the settings (tfvars, repository), what differs from the earlier projects, the cost before anything is built | done   |
-| C1    | the database: RDS for PostgreSQL 18 (TLS), its roles and secrets (Secrets Manager, External Secrets)         | done   |
-| C2    | the queues (SQS with dead letters), the cache (Valkey), one Pod Identity role per service                    | done   |
-| C3    | sign-in (Cognito), the frontend's delivery (S3, CloudFront, the VPC origin to the Gateway)                   | done   |
-| D     | the Kubernetes manifests, GitOps (Argo CD, the deploy bot), the app's alerts, SLOs, runbooks and dashboard   | done   |
-| E     | the AIOps layer on the app: its traces, its alerts to the analyzer, what the analyzer must not see or obey   | done   |
-| F     | the live session (one day, built and torn down): the whole app on the platform, an order from the browser on |        |
-| G     | in the same session: the platform's scenarios and the app's own faults recorded, with their truth            |        |
-| H     | tuning the analyzer on the recordings (offline), the fixes upstream, the holdout scored once                 |        |
-| I     | a last live run if the tuning needs one, the READMEs; done                                                   |        |
+| Phase | What                                                                                                         | Status  |
+| ----- | ------------------------------------------------------------------------------------------------------------ | ------- |
+| 0     | the repository (the upstream link), this README, the project's docs, the plan                                | done    |
+| A     | the application in `apps/dishpatch/` (from dishpatch `592663b`), its CI, images on GHCR, the required checks | done    |
+| B     | the settings (tfvars, repository), what differs from the earlier projects, the cost before anything is built | done    |
+| C1    | the database: RDS for PostgreSQL 18 (TLS), its roles and secrets (Secrets Manager, External Secrets)         | done    |
+| C2    | the queues (SQS with dead letters), the cache (Valkey), one Pod Identity role per service                    | done    |
+| C3    | sign-in (Cognito), the frontend's delivery (S3, CloudFront, the VPC origin to the Gateway)                   | done    |
+| D     | the Kubernetes manifests, GitOps (Argo CD, the deploy bot), the app's alerts, SLOs, runbooks and dashboard   | done    |
+| E     | the AIOps layer on the app: its traces, its alerts to the analyzer, what the analyzer must not see or obey   | done    |
+| F     | the live session (one day, built and torn down): the whole app on the platform, an order from the browser on | done    |
+| G     | in the same session: the platform's scenarios and the app's own faults recorded, with their truth            | 7 of 15 |
+| H     | tuning the analyzer on the recordings (offline), the fixes upstream, the holdout scored once                 |         |
+| I     | a last live run if the tuning needs one, the READMEs; done                                                   |         |
 
 The plan, phase by phase, with its reasons: [docs/project-notes.md](docs/project-notes.md). Check questions:
 [docs/project-questions.md](docs/project-questions.md).

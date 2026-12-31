@@ -976,3 +976,10 @@ planted text shows in a diagnosis (both incidents got logs: 236 and 274 lines; w
 | the summary printed only the first truth and the first cause                                                                   | the script prints every cause on both sides, ranked                                                                   |
 | `kubectl apply` warned about the missing last-applied annotation on each switch (Terraform made the ConfigMap)                 | the script patches the ConfigMap                                                                                      |
 | the model blamed the caller, the load generator, an alert's service; the categories are vague                                  | phase H (tuning, with these recordings): the call direction, the load generator out of the candidates, the categories |
+
+### The README after the session (2026-12-30)
+
+The status says what the two builds showed; F is done, G has seven of the fifteen incidents (the rest after the
+tuning, on a later run). Two things a visitor would wonder about are now in "How a request reaches the app": there is
+no sign-up (Cognito's `allow_admin_create_user_only`, the demo users come from the prepare script), and the CloudFront
+address answers `AccessDenied` until the first frontend deploy.
