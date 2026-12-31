@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -141,6 +142,7 @@ func TestCategories(t *testing.T) {
 		"OrdersStartLate":         "slow_processing",
 		"QueueMessagesOld":        "slow_processing",
 		"DeadLettersPresent":      "bad_input",
+		"MemoryHigh":              "memory_leak",
 		"ApiErrorRateHigh":        "",
 	} {
 		if got, _ := fromAlertNames([]model.Alert{{Name: name}}); got != want {
@@ -165,5 +167,49 @@ func TestCategories(t *testing.T) {
 	}}
 	if c := Rules(inc).Diagnosis.Causes[0]; c.Service != "shop-payments" || c.Category != "unavailable" {
 		t.Errorf("%s %s, want shop-payments unavailable (its callers get no answer)", c.Service, c.Category)
+	}
+}
+
+// A pod's events belong to its workload even when the logs call it "api" and the traces "shop-api"; slow queries are
+// slow_query even though the pool runs out too; a pool that runs out with fast queries is a leak.
+func TestPodEventsSlowQueriesAndPools(t *testing.T) {
+	inc := &model.Incident{ID: "oom", From: at(-600), To: at(300),
+		Traces:   []model.Trace{{ID: "t1", Why: "sample", Spans: []model.Span{span("s1", "", "shop-api", "GET /menu", "server", false, nil)}}},
+		Alerts:   []model.Alert{{ID: "a1", Name: "MemoryHigh", Service: "shop-api", FiredAt: at(10)}},
+		Services: []string{"api"},
+		Changes: []model.Change{
+			{Time: at(-30), Kind: "event", Reason: "BackOff", Object: "Pod/api-5b9df44565-bmvqp", Message: "Back-off restarting failed container"},
+			{Time: at(-20), Kind: "event", Reason: "NodeNotReady", Object: "Node/ip-10-0-48-194"},
+		},
+	}
+	if c := Rules(inc).Diagnosis.Causes[0]; c.Service != "shop-api" || c.Category != "memory_leak" {
+		t.Errorf("%s %s, want shop-api memory_leak (the pod's events are the api's, not the platform's)", c.Service, c.Category)
+	}
+
+	dbSpan := func(id string, ms int) model.Span {
+		s := span(id, "s1", "shop-api", "postgresql", "client", false, map[string]any{"db.system": "postgresql"})
+		s.Duration = time.Duration(ms) * time.Millisecond
+		return s
+	}
+	pool := model.LogLine{Time: at(5), Level: "error", Service: "shop-api", Message: "Npgsql.NpgsqlException: The connection pool has been exhausted"}
+	for _, tc := range []struct {
+		name string
+		ms   int
+		want string
+	}{{"slow queries", 1500, "slow_query"}, {"a leak", 1, "connection_leak"}} {
+		spans := []model.Span{span("s1", "", "shop-api", "GET /menu", "server", false, nil)}
+		for i := range 20 {
+			spans = append(spans, dbSpan(fmt.Sprintf("d%d", i), tc.ms))
+		}
+		var logs []model.LogLine
+		for range 6 {
+			logs = append(logs, pool)
+		}
+		inc := &model.Incident{ID: tc.name, From: at(-600), To: at(300), Logs: logs,
+			Traces: []model.Trace{{ID: "t1", Why: "sample", Spans: spans}},
+			Alerts: []model.Alert{{ID: "a1", Name: "ApiErrorRateHigh", Service: "shop-api", FiredAt: at(10)}}}
+		if c := Rules(inc).Diagnosis.Causes[0]; c.Category != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, c.Category, tc.want)
+		}
 	}
 }

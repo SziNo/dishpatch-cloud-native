@@ -24,7 +24,7 @@ func canonical(inc *model.Incident) *model.Incident {
 	for _, a := range inc.Alerts {
 		meta = meta || metaAlerts[a.Name]
 	}
-	if len(aliases) == 0 && !meta {
+	if len(aliases) == 0 && !meta && !podEvents(inc) {
 		return inc
 	}
 	out := *inc
@@ -39,8 +39,18 @@ func canonical(inc *model.Incident) *model.Incident {
 		out.Logs[i].Service = rename(out.Logs[i].Service)
 	}
 	out.Changes = slices.Clone(inc.Changes)
+	raw := rawNames(inc)
 	for i := range out.Changes {
-		out.Changes[i].Service = rename(out.Changes[i].Service)
+		ch := &out.Changes[i]
+		if ch.Kind == "event" && (ch.Service == "" || ch.Service == "platform") {
+			// A pod's event names the pod (api-5b9df44565-bmvqp): its workload is the longest name it starts with,
+			// among the names as they came (api), then renamed like the rest. Matched after the renaming, the
+			// pod of "api" fit no "dishpatch-api-" and its OOMs and crashes went to the platform (2026-12-31).
+			if w := workloadOf(ch.Object, raw); w != "" {
+				ch.Service = w
+			}
+		}
+		ch.Service = rename(ch.Service)
 	}
 	out.Alerts = nil
 	for _, a := range inc.Alerts {
@@ -172,4 +182,52 @@ func peerService(s model.Span, services map[string]bool) string {
 		}
 	}
 	return ""
+}
+
+// rawNames: every service name the incident has, as it came (the logs', the changes', the list's).
+func rawNames(inc *model.Incident) []string {
+	seen := map[string]bool{}
+	var names []string
+	add := func(n string) {
+		if n != "" && n != "platform" && !seen[n] {
+			seen[n] = true
+			names = append(names, n)
+		}
+	}
+	for _, s := range inc.Services {
+		add(s)
+	}
+	for _, c := range inc.Changes {
+		add(c.Service)
+	}
+	for _, l := range inc.Logs {
+		add(l.Service)
+	}
+	return names
+}
+
+// workloadOf: the name a pod's object starts with ("Pod/api-5b9df44565-bmvqp" is api's), the longest one; "" for a
+// node or anything else.
+func workloadOf(object string, names []string) string {
+	kind, name, ok := strings.Cut(object, "/")
+	if !ok || !strings.EqualFold(kind, "pod") {
+		return ""
+	}
+	best := ""
+	for _, n := range names {
+		if strings.HasPrefix(name, n+"-") && len(n) > len(best) {
+			best = n
+		}
+	}
+	return best
+}
+
+// podEvents: whether a Kubernetes event about a pod has no service yet.
+func podEvents(inc *model.Incident) bool {
+	for _, c := range inc.Changes {
+		if c.Kind == "event" && (c.Service == "" || c.Service == "platform") && strings.HasPrefix(strings.ToLower(c.Object), "pod/") {
+			return true
+		}
+	}
+	return false
 }

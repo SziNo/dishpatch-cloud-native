@@ -339,3 +339,70 @@ deploy would turn it into an outage. Request-based alerts cannot see it, so two 
 kills, within minutes.
 
 </details>
+
+## 11. Tuning on a real application
+
+**11.1** The payment provider was down, and the analyzer named the api, which calls it. Which signal said "api", and
+which rule now says "provider"?
+
+<details><summary>Answer</summary>
+
+The api's client spans to the provider failed, and they were the deepest failed spans in the traces: the old rule
+gave the error to the service of that span. But a call that got no answer at all (no span of the callee, or a 499 or
+5xx from it) is the callee's failure, not the caller's. Errors flow up the calls: the deepest failing service is the
+likely cause, its callers are symptoms.
+
+</details>
+
+**11.2** Why did a declined card make the api look broken in every incident, and why is a 408 still a fault?
+
+<details><summary>Answer</summary>
+
+A 402 marks the client span as failed, so every window had "errors starting in the api". A 4xx says the request was
+refused for its own reasons (a declined card, a missing page), not that a service broke. A 408 (timeout) and a 429
+(throttled) are the server's trouble, so they still count.
+
+</details>
+
+**11.3** Slow queries and a connection leak both end with "the pool is exhausted". How does the analyzer tell them
+apart?
+
+<details><summary>Answer</summary>
+
+By the database calls' own time in the traces. Slow queries are slow themselves (in Dishpatch 11 to 28 percent of the
+calls took half a second or more) and hold their connections, so the pool runs out as a consequence. In a leak the
+queries stay fast (none that slow): the connections are taken and never given back, and only the wait for one grows.
+
+</details>
+
+**11.4** The fourth round found a bug the first round had made. What was it, and what does it teach about tuning?
+
+<details><summary>Answer</summary>
+
+The first round renamed `api` to `dishpatch-api` so logs and traces joined; after that, a pod's events
+(`Pod/api-5b9...`) no longer matched the service, and two memory leaks went to `platform`. A fix can break a case the
+recordings at hand do not contain: that is why every round replays everything, and why new incidents are the real
+check.
+
+</details>
+
+**11.5** The tuned analyzer scores 81. Why is that not "81 percent right in production"?
+
+<details><summary>Answer</summary>
+
+All fifteen incidents were used for tuning by the end, and they come from one application, with faults switched on
+one at a time under a steady load. In production the incidents are new, they overlap, and the alert names are
+someone else's. The honest number is the 44 the eight unseen incidents scored live, and what a new set scores after
+this tuning is still to be measured.
+
+</details>
+
+**11.6** An alert fires at night. With this template as it is, who learns about it, and what would you add first?
+
+<details><summary>Answer</summary>
+
+Nobody: Alertmanager sends it only to the analyzer, and the analyzer writes only to Grafana. First a second receiver
+in Alertmanager (e-mail, Slack, SNS) so a person is told; then the analyzer's diagnosis in the same message, so the
+person starts from its answer.
+
+</details>

@@ -16,6 +16,26 @@ import (
 // lookback is how far before the first alert a change or an error still counts as a possible cause.
 const lookback = 15 * time.Minute
 
+// slowQuery is a database call's time from which it counts as slow.
+const slowQuery = 500 * time.Millisecond
+
+// slowQueries: five or more of its database calls, and one in twenty at least, took half a second or more. A leak
+// keeps the queries fast (Dishpatch: none that slow) and only the wait for a connection grows; slow queries are slow
+// themselves (Dishpatch: 11 and 28 percent of the calls, up to 5 seconds), and a normal window has one or two.
+func slowQueries(c *candidate) bool {
+	return c.dbSlow >= 5 && c.dbSlow*20 >= c.dbSpans
+}
+
+// isDatabase: a span of a database call (the OpenTelemetry db.* attributes).
+func isDatabase(s model.Span) bool {
+	for _, key := range []string{"db.system", "db.system.name"} {
+		if v, _ := s.Attributes[key].(string); v != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // minSlow is the own time in slow traces below which slowness is no sign: one slow request in a window of normal ones
 // is background (Dishpatch: one 1.1-second order made the api the "slowest" service of a stuck worker's incident).
 const minSlow = 2 * time.Second
@@ -68,6 +88,9 @@ type candidate struct {
 	callsInto map[string]bool
 	down      int // answers that say it is not there: calls to it with no answer, its own 502, 503, 504
 	failed    int // answers that say it is there but fails: its own 500s
+	dbSpans   int // its database calls in the traces
+	dbSlow    int // of them, the ones that took half a second or more
+	poolLogs  int // error lines that say a connection pool ran out
 }
 
 // Rules is steps 1-3 of the design: one case per snapshot, the topology and the changes, a ranking by rules.
@@ -123,6 +146,13 @@ func Rules(inc *model.Incident) Result {
 			if p, ok := byID[s.ParentID]; ok && p.Service != s.Service && p.Service != "" && s.Service != "" {
 				get(p.Service).callsInto[s.Service] = true
 				get(s.Service).calledBy[p.Service] = true
+			}
+			if isDatabase(s) && s.Service != "" {
+				c := get(s.Service)
+				c.dbSpans++
+				if s.Duration >= slowQuery {
+					c.dbSlow++
+				}
 			}
 		}
 	}
@@ -205,6 +235,9 @@ func Rules(inc *model.Incident) Result {
 		}
 		c := get(l.Service)
 		c.errorLogs++
+		if poolExhausted.MatchString(logText(l)) {
+			c.poolLogs++
+		}
 		switch code := logStatus(l); {
 		case code == 502 || code == 503 || code == 504:
 			c.down++
@@ -242,6 +275,18 @@ func Rules(inc *model.Incident) Result {
 			for service, self := range selfTimes(t, known) {
 				get(service).selfSlow += self
 			}
+		}
+	}
+
+	// What tells the kind apart goes into the evidence too, so the model sees why the rules guessed it
+	for _, c := range cands {
+		if slowQueries(c) {
+			c.evidence = append(c.evidence, addEvidence("trace", c.service, start,
+				fmt.Sprintf("%d of %s's %d database calls took half a second or more: the queries are slow", c.dbSlow, c.service, c.dbSpans)))
+		}
+		if c.poolLogs >= 5 {
+			c.evidence = append(c.evidence, addEvidence("log", c.service, start,
+				fmt.Sprintf("%d error lines of %s say the connection pool ran out", c.poolLogs, c.service)))
 		}
 	}
 
@@ -413,13 +458,21 @@ func classify(c, slowest *candidate) (string, string) {
 		return "bad_configuration", "rollback"
 	case c.event == "oom":
 		return "memory_leak", "restart"
-	case c.event == "crash":
-		return "unavailable", "restart"
 	case c.newcomer && len(c.alerts) == 0:
 		return "resource_contention", "stop_job"
+	case slowQueries(c):
+		// Before the alert words: slow queries hold their connections, so the pool runs out with them too, and
+		// "pool exhausted" alone would say leak. The queries' own time tells the two apart (Dishpatch, 2026-12-31).
+		return "slow_query", "fix_code"
 	}
 	if category, action := fromAlertNames(c.alerts); category != "" {
 		return category, action
+	}
+	if c.poolLogs >= 5 {
+		return "connection_leak", "restart" // its own errors say the pool ran out, and the queries are not slow
+	}
+	if c.event == "crash" {
+		return "unavailable", "restart"
 	}
 	switch {
 	case (c.errorOrig > 0 || c.errorLogs > 0) && c.down > c.failed:
@@ -664,12 +717,30 @@ var alertWords = []struct {
 	pattern          *regexp.Regexp
 	category, action string
 }{
+	{regexp.MustCompile(`\b(memory high|memory growing|memory leak|out of memory|oom killed|oom)\b`), "memory_leak", "restart"},
 	{regexp.MustCompile(`\bpool (exhausted|full|starved|saturated)\b|\btoo many connections\b`), "connection_leak", "restart"},
 	{regexp.MustCompile(`\b(dead letters?|poison)\b`), "bad_input", "remove_bad_input"},
 	{regexp.MustCompile(`\b(falling behind|fell behind|stuck|stalled|not processing|not progressing)\b`), "stuck_work", "restart"},
 	{regexp.MustCompile(`\b(backlog|messages old|start late|starts late|lag)\b`), "slow_processing", "scale_out"},
 	{regexp.MustCompile(`\bslow quer(y|ies)\b`), "slow_query", "fix_code"},
 	{regexp.MustCompile(`\b(connections unstable|connections dropp(ed|ing)|reconnect(s|ing)?)\b`), "dropped_connections", "restart"},
+}
+
+// poolExhausted: what the usual drivers write when no connection is left (Npgsql: "The connection pool has been
+// exhausted", HikariCP: "Connection is not available", Go's pgx and database/sql and others: "too many connections").
+var poolExhausted = regexp.MustCompile(`(?i)connection pool (has been |is )?exhausted|pool exhausted|connection is not available|too many (connections|clients)|remaining connection slots`)
+
+// logText: a log line's message and its text fields (an exception is often a field, not the message).
+func logText(l model.LogLine) string {
+	var b strings.Builder
+	b.WriteString(l.Message)
+	for _, v := range l.Fields {
+		if s, ok := v.(string); ok {
+			b.WriteString(" ")
+			b.WriteString(s)
+		}
+	}
+	return b.String()
 }
 
 var camel = regexp.MustCompile(`([a-z0-9])([A-Z])`)

@@ -83,13 +83,20 @@ is called by one that alerts count half (slowness a quarter): they are backgroun
 **An alert about a dependency.** An alert measured on one service about another (a circuit breaker towards the payment
 provider, measured in the api) can name it in a `dependency` label; it then counts for that one.
 
+**A pod's events belong to its service.** A Kubernetes event names the pod (`Pod/api-5b9df44565-bmvqp`); it counts
+for the workload the pod's name starts with, matched against the names as they came (`api`) and then renamed like the
+rest (`dishpatch-api`). Matched after the renaming, a memory leak's restarts went to `platform` (2026-12-31).
+
 The service with the most points is the cause. Its signals pick the category and the first step, in this order: a
 deploy of a new version (`bad_release`, `rollback`) or of a setting (`bad_configuration`); an OOMKill (`memory_leak`,
-`restart`); a crash (`unavailable`); a newcomer (`resource_contention`, `stop_job`); then **the words of its alerts'
-names** (split at capitals: `DatabasePoolExhausted` is "database pool exhausted"):
+`restart`); a newcomer (`resource_contention`, `stop_job`); **slow database calls** (five or more, and one in twenty
+at least, took half a second or more: `slow_query`, `fix_code`; before the alert words, because slow queries exhaust
+a connection pool too); then **the words of its alerts' names** (split at capitals: `DatabasePoolExhausted` is
+"database pool exhausted"):
 
 | Words in the alert names                            | Category              | First step         |
 | --------------------------------------------------- | --------------------- | ------------------ |
+| memory high, memory growing, out of memory, oom     | `memory_leak`         | `restart`          |
 | pool exhausted, full, starved; too many connections | `connection_leak`     | `restart`          |
 | dead letter, poison                                 | `bad_input`           | `remove_bad_input` |
 | falling behind, stuck, stalled, not processing      | `stuck_work`          | `restart`          |
@@ -97,15 +104,18 @@ names** (split at capitals: `DatabasePoolExhausted` is "database pool exhausted"
 | slow query                                          | `slow_query`          | `fix_code`         |
 | connections unstable, dropped; reconnect            | `dropped_connections` | `restart`          |
 
-With none of them, **the answers**: when most of its failures are calls that got no answer or its own 502, 503 and
-504, it is `unavailable`; other errors are `errors`; the slowest service is `slow_responses` (`contact_provider` when
+With none of them, **its own error lines**: five or more saying a connection pool ran out ("The connection pool has
+been exhausted", "too many connections") make it `connection_leak` (the queries are fast, or the step before would
+have said `slow_query`). Then a crash (`unavailable`). Then **the answers**: when most of its failures are calls that
+got no answer or its own 502, 503 and 504, it is `unavailable`; other errors are `errors`; the slowest service is `slow_responses` (`contact_provider` when
 it only answers calls). Its earliest alert is the
 "cause" alert; its deploy is the guilty one. Every signal used becomes a piece of evidence with an id, cited by the
 cause.
 
 The points were a first guess, written before any recorded collection was scored; the error rules and the last three
-rows came from the first tuning on Dishpatch's seven live recordings (2026-12-31: the rules' average went from 5.3 to
-55.1, the model's from 21.0 to 53.1; the categories from alert words and answers then took both to 81.0). They are tuned on the `dev` set of real recordings, never on `holdout`.
+rows came from the first tuning on Dishpatch's seven live recordings (2026-12-30 and 31: on the first seven the rules went from 5.3 to 81.0, the model from 21.0 to 81.0; on the eight
+recorded later, which the tuning had not seen, the model scored 44.0 live, then 80.6 after a fourth round: guide 09). The fourth round used those eight too, so all fifteen are `dev` now: a check on cases
+the rules have not seen needs new incidents.
 
 ### The score
 
