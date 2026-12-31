@@ -472,3 +472,22 @@ The prompt now explains every category in one line and asks the model to keep th
 shows another kind. After: the rules 81.0, the model 81.0 (7 calls, under a tenth of a cent), the right service and
 kind in all seven except two-faults' second fault, whose alert was in another alert group and so not in the recording.
 The word list is general, but it was checked on seven incidents only: the next live run tells whether it holds.
+
+## The fourth tuning, and the eight incidents the tuning had not seen (2026-12-31)
+
+Dishpatch ran its remaining eight incidents live with the analyzer of the first three rounds: the right service came
+first in all eight, the right kind in three, **44.0** on average (the naive method 39.3). Two patterns, each twice:
+
+| Found                                                                                                         | Fix                                                                                                      |
+| ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| slow queries read as a connection leak: they hold their connections, the pool runs out, its alert fires       | slow database calls in the traces (5 or more, 1 in 20 at least, half a second or more) mean `slow_query` |
+| both memory leaks blamed on `platform`: a pod's events no longer matched the service after round 1's renaming | a pod's events matched against the names as they came, then renamed                                      |
+| a pool that runs out with fast queries, and no alert that says so (impatient-consumer)                        | the service's own error lines ("The connection pool has been exhausted") mean `connection_leak`          |
+| `MemoryHigh` said nothing to the word list                                                                    | memory words: `memory_leak`                                                                              |
+| the model chose `errors` where the rules said `connection_leak`                                               | the slow calls and the pool's error lines as evidence lines, so the model sees the reason                |
+
+After: the rules and the model both **80.6** on those eight, 81.0 on the first seven, 100 on the examples. The one
+left: a fast memory leak reads as `unavailable`, because the recordings hold no memory numbers per container. All
+fifteen are dev data now; guide 09 tells the whole story, guide 00 and guide 08 were written for a reader who starts
+from zero, guide 02 says how to use another model, and the README says what happens in production and what is
+missing there (nobody is notified).

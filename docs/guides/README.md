@@ -15,7 +15,7 @@ Three documents, three questions:
 
 ```mermaid
 flowchart LR
-    A["infrastructure/<br/>00 → 11"] --> B["ci-cd/<br/>01 → 04"]
+    A["infrastructure/<br/>00 → 11"] --> B["ci-cd/<br/>01 → 05"]
     A --> C["scripts/<br/>01 → 03"]
     B --> D["questions/<br/>check yourself"]
     C --> D
@@ -46,16 +46,20 @@ read the other guides. The CI/CD and the scripts guides assume you know what the
 |                   | [02-the-workflows.md](ci-cd/02-the-workflows.md)                                | the workflows of this repo and how they work together                                            |
 |                   | [03-worked-example.md](ci-cd/03-worked-example.md)                              | from zero: an ECR module and its GitHub Actions workflow                                         |
 |                   | [04-push-vs-gitops.md](ci-cd/04-push-vs-gitops.md)                              | deploying an app: GitHub Actions (push) or Argo CD (pull), with examples                         |
+|                   | [05-the-deploy-bot.md](ci-cd/05-the-deploy-bot.md)                              | a GitHub App writes the new image tag into git for GitOps; the projects' cases                   |
 | `scripts/`        | [01-bash-and-common.md](scripts/01-bash-and-common.md)                          | the bash used in the scripts, every helper of `lib/common.sh`                                    |
 |                   | [02-the-scripts.md](scripts/02-the-scripts.md)                                  | each script: what it does, in which order, and why                                               |
 |                   | [03-live-test.md](scripts/03-live-test.md)                                      | the live test: the platform's acceptance checklist, with the third project's results             |
-| `aiops/`          | [01-the-analyzer.md](aiops/01-the-analyzer.md)                                  | the AIOps analyzer: snapshot, the three steps, the evidence, the score                           |
+| `aiops/`          | [00-start-here.md](aiops/00-start-here.md)                                      | **start here**: what AIOps is, what happens when something breaks, what is where, the words      |
+|                   | [01-the-analyzer.md](aiops/01-the-analyzer.md)                                  | the AIOps analyzer: snapshot, the three steps, the evidence, the score                           |
 |                   | [02-the-model-step.md](aiops/02-the-model-step.md)                              | the model step: the prompt, the fences, the validation, the fallback                             |
 |                   | [03-traces-and-general-alerts.md](aiops/03-traces-and-general-alerts.md)        | traces with no change in the app (Beyla, Tempo), the general alerts per service                  |
 |                   | [04-the-analyzer-in-the-cluster.md](aiops/04-the-analyzer-in-the-cluster.md)    | the analyzer's webhook, image, rights, Bedrock role and Alertmanager route                       |
 |                   | [05-the-live-analysis.md](aiops/05-the-live-analysis.md)                        | from an alert to a diagnosis in the cluster: the collectors, the settle wait, the model's budget |
 |                   | [06-recordings-and-the-dashboard.md](aiops/06-recordings-and-the-dashboard.md)  | the live snapshots saved and downloaded, the AIOps dashboard in Grafana                          |
 |                   | [07-fault-scenarios.md](aiops/07-fault-scenarios.md)                            | incidents with a known cause: the example workload, the scenarios that write their own truth     |
+|                   | [08-tools-and-alternatives.md](aiops/08-tools-and-alternatives.md)              | every tool used: what it does here, why it was chosen, what else could do it                     |
+|                   | [09-tuning-on-real-incidents.md](aiops/09-tuning-on-real-incidents.md)          | measured and tuned on fifteen real incidents: the method, the rounds, what it still lacks        |
 | `questions/`      | [check-questions.md](questions/check-questions.md)                              | questions per topic, the answers folded                                                          |
 
 ## How every infrastructure guide is built
