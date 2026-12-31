@@ -491,3 +491,21 @@ left: a fast memory leak reads as `unavailable`, because the recordings hold no 
 fifteen are dev data now; guide 09 tells the whole story, guide 00 and guide 08 were written for a reader who starts
 from zero, guide 02 says how to use another model, and the README says what happens in production and what is
 missing there (nobody is notified).
+
+## One incident worked through, for someone new (2026-12-31)
+
+Guides 00 to 09 explain each part, but a reader who starts from zero never sees the whole thing work on one case with
+every number. Guide 10 does that with the hand-written example `shopfront-bad-release` (shareable, five minutes, no
+cluster): first the six questions an engineer would ask and where each answer is, then the analyzer's snapshot, every
+point of the ranking as the code counts it (cart 12.25, web 0.25), the evidence, the real prompt, the answer and the
+score (rules 100, naive 43). A "Change it and see" table was run, not guessed: without the deploy history the answer
+falls to `errors` (39), without the traces it stays right (100), with only the alerts it is `unknown` (48).
+
+| Changed                   | Why                                                                                     |
+| ------------------------- | --------------------------------------------------------------------------------------- |
+| guide 10, new             | the whole pipeline on one case, by hand and by the code                                 |
+| guide 00, "Reading order" | 10 right after 00 as the quickest way in; the platform's foundations and glossary first |
+| `docs/README.md`, Stage 7 | the learning path had no AIOps stage                                                    |
+| `docs/guides/README.md`   | the platform's new foundations, glossary and projects pages, and guide 10               |
+
+The example is the template's own, so nothing of a recorded incident's truth is in the guide.
