@@ -23,6 +23,14 @@
 # After the first diagnosis it waits EXTRA_WAIT seconds (default 90) for the diagnoses of other alert groups of the
 # same incident: they are saved next to the recording (answers-extra/) and listed, not scored.
 #
+# What the live session of 2026-12-31 taught, done here now:
+# - an incident whose page wants the load to favour a dish (poisoned-dish) gets that load: the run is restarted with
+#   DISHPATCH_LOAD_FAVOURITE_DISH before the quiet wait, so the wait warms it up (LOAD_MINUTES, default 120);
+# - switching a fault off does not undo its effects: after it, the dead-letter queues are purged (poisoned messages
+#   stay there and keep DeadLettersPresent firing), and a service whose truth is a memory leak is restarted (its leaked
+#   memory stays, it keeps being OOMKilled). Both are what a person on call would do; without them the next incident's
+#   quiet never comes.
+#
 # What it writes (recordings/ is git-ignored): recordings/collection/dev/<id>/ (the snapshot + truth.json) and
 # recordings/answers/<id>.json (the live diagnosis), as aiops-scenario.sh does.
 # ==========================================================================================
@@ -87,6 +95,17 @@ while true; do
   sleep 30
 done
 
+# The load this incident's page asks for: a favourite dish (one order in five), or the load as it is
+if [ -f "$page" ] && sed -n '/^## Trigger/,/^## /p' "$page" | grep -q 'DISHPATCH_LOAD_FAVOURITE_DISH'; then
+  dish=$(jq -r '[.. | .dishId? // empty] | first // empty' <<< "$faults")
+  current=$(kubectl -n "$NS" get configmap loadgen-settings -o jsonpath='{.data.DISHPATCH_LOAD_FAVOURITE_DISH}' 2> /dev/null || true)
+  if [ -n "$dish" ] && [ "$dish" != "$current" ]; then
+    log "This incident needs the load to favour dish $dish: the load run is restarted with it"
+    "$(dirname "${BASH_SOURCE[0]}")/dishpatch-load.sh" stop > /dev/null
+    DISHPATCH_LOAD_FAVOURITE_DISH="$dish" "$(dirname "${BASH_SOURCE[0]}")/dishpatch-load.sh" start steady "${LOAD_MINUTES:-120}"
+  fi
+fi
+
 # Quiet for COOLDOWN seconds in a row: an alert that fires again starts the count over
 cooldown="${COOLDOWN:-600}"
 quiet_since=$SECONDS
@@ -123,6 +142,29 @@ log "Switching the faults off"
 write_faults "{}"
 restored=true
 ended=$(now)
+
+# Undo what switching off does not: what a person on call would do as the first step
+purged=0
+if command -v aws > /dev/null 2>&1; then
+  export AWS_REGION="${AWS_REGION:-$(tfvar "$TF_DIR/infra/terraform.tfvars" region 2> /dev/null || true)}"
+  for q in $(tf app output -json queue_names 2> /dev/null | jq -r '.[].dead_letter' 2> /dev/null); do
+    url=$(aws sqs get-queue-url --queue-name "$q" --query QueueUrl --output text 2> /dev/null) || continue
+    count=$(aws sqs get-queue-attributes --queue-url "$url" --attribute-names ApproximateNumberOfMessages \
+      --query Attributes.ApproximateNumberOfMessages --output text 2> /dev/null || echo 0)
+    if [ "${count:-0}" -gt 0 ] 2> /dev/null; then
+      aws sqs purge-queue --queue-url "$url" > /dev/null && purged=$((purged + count))
+    fi
+  done
+  [ "$purged" -eq 0 ] || info "$purged dead letter(s) purged: they would keep DeadLettersPresent firing"
+fi
+for service in $(jq -r '.causes[] | select(.category == "memory_leak") | .service' <<< "$app_truth"); do
+  deployment="${service#dishpatch-}"
+  if kubectl -n "$NS" get deployment "$deployment" > /dev/null 2>&1; then
+    info "$deployment restarted: the leaked memory stays until its pods restart"
+    kubectl -n "$NS" rollout restart deployment "$deployment" > /dev/null
+    kubectl -n "$NS" rollout status deployment "$deployment" --timeout=5m > /dev/null || warn "$deployment: the restart did not finish in 5 minutes"
+  fi
+done
 [ -n "$incident" ] || fail "no diagnosis within ${timeout}s: did an alert fire? (Grafana, Alerting; the analyzer's log)"
 
 # ---------- The recording and its truth ----------
