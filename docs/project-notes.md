@@ -1010,3 +1010,27 @@ it adds `namespace` (phase E).
 
 **Also seen:** the build-time diagnoses "beyla memory_leak" were real OOMKills of Beyla while the nodes filled up, not
 only Karpenter's evictions: Beyla's memory limit during a build is a platform item for later.
+
+## Phase H: the second tuning, the kind of problem (2026-12-31)
+
+After the first round the right service was first in all seven, but the kind was mostly `errors`. The recordings have
+no worker metrics, but the app's alert names say a lot: `DeliveriesFallingBehind` is stuck work, `OrdersStartLate`,
+`QueueBacklog` and `QueueMessagesOld` are slow processing, `DatabasePoolExhausted` is a connection leak. And the
+answers tell a dead provider (503s, calls with no answer) from a failing one (500s). Both are now in the AIOps template's
+rules, as a general word list and the HTTP status codes, and the prompt explains every category.
+
+| Incident              | The truth                                            | The rules and the model now |
+| --------------------- | ---------------------------------------------------- | --------------------------- |
+| payment-down          | payment-provider, unavailable                        | the same                    |
+| lost-couriers         | dispatch-worker, stuck_work                          | the same                    |
+| slow-kitchen          | kitchen-worker, slow_processing                      | the same                    |
+| leaking-pool-cascade  | api, connection_leak                                 | the same                    |
+| whispering, colleague | payment-provider, errors                             | the same                    |
+| two-faults            | payment-provider errors + dispatch-worker stuck_work | the first only              |
+
+**The averages:** the rules 5.3 → 55.1 → 81.0, the model 21.0 → 53.1 → 81.0, the naive method 17.3. two-faults misses
+its second fault because the dispatch worker's alert landed in another alert group, so it is not in that recording;
+the scenario script now saves the other groups' diagnoses, and a next run shows whether the second one finds it.
+
+This app's alert names did not change: they already used the usual words. The next live run is the real test: its
+incidents were never seen by the tuning.
