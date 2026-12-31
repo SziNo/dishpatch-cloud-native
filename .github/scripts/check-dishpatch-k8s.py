@@ -29,6 +29,12 @@ APP = Path("apps/dishpatch")
 K8S = Path("k8s/apps/dishpatch")
 
 NAMESPACE = "dishpatch"
+
+# Alerts measured in one service about another one it calls get a dependency label naming that one: the analyzer
+# counts them for it (the AIOps template's docs/aiops/how-to-use.md). The circuit breaker's state is the api's metric,
+# but an open breaker means the payment provider failed (the 2026-12-30 live session: three payment incidents blamed
+# on the api).
+DEPENDENCIES = {"PaymentCircuitOpen": "dishpatch-payment-provider"}
 APP_RULES = (APP / "alerts/rules.yaml", K8S / "prometheusrule-app.yaml")
 
 RULES = {
@@ -76,12 +82,15 @@ def _blocks(value):
 
 
 def app_groups() -> list:
-    """The app's rule groups, every alert with namespace: dishpatch (a copy: the source's anchors share dicts)."""
+    """The app's rule groups, every alert with namespace: dishpatch, and dependency: where DEPENDENCIES names one (a
+    copy: the source's anchors share dicts)."""
     groups = copy.deepcopy(yaml.safe_load(APP_RULES[0].read_text(encoding="utf-8"))["groups"])
     for group in groups:
         for rule in group["rules"]:
             if "alert" in rule:
                 rule["labels"] = {**rule.get("labels", {}), "namespace": NAMESPACE}
+                if rule["alert"] in DEPENDENCIES:
+                    rule["labels"]["dependency"] = DEPENDENCIES[rule["alert"]]
     return groups
 
 
@@ -89,7 +98,8 @@ def app_rule_file() -> str:
     body = yaml.safe_dump({"groups": _blocks(app_groups())}, sort_keys=False, width=1000, allow_unicode=True)
     return (
         "# The app's own alerts (apps/dishpatch/alerts/rules.yaml): symptoms only, nothing about the faults. Every alert\n"
-        "# has one more label than in the source, namespace: dishpatch (the analyzer collects by namespace).\n"
+        "# has one more label than in the source, namespace: dishpatch (the analyzer collects by namespace), and an alert about\n"
+        "# a dependency one more, dependency: <its service> (DEPENDENCIES in the script).\n"
         f"# GENERATED from {APP_RULES[0]} by .github/scripts/check-dishpatch-k8s.py --write: do not edit here.\n"
         "apiVersion: monitoring.coreos.com/v1\n"
         "kind: PrometheusRule\n"
@@ -117,7 +127,7 @@ def main() -> int:
     if write:
         APP_RULES[1].write_text(app_rule_file(), encoding="utf-8")
     elif yaml.safe_load(APP_RULES[1].read_text(encoding="utf-8"))["spec"]["groups"] != app_groups():
-        problems.append(f"{APP_RULES[1]} is not {APP_RULES[0]} with the namespace label (run with --write)")
+        problems.append(f"{APP_RULES[1]} is not {APP_RULES[0]} with the namespace and dependency labels (run with --write)")
 
     for file, (source, name, what) in RULES.items():
         expected = wrap(source, name, what)

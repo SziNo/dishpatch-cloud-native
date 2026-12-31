@@ -983,3 +983,30 @@ The status says what the two builds showed; F is done, G has seven of the fiftee
 tuning, on a later run). Two things a visitor would wonder about are now in "How a request reaches the app": there is
 no sign-up (Cognito's `allow_admin_create_user_only`, the demo users come from the prepare script), and the CloudFront
 address answers `AccessDenied` until the first frontend deploy.
+
+## Phase H: the first tuning (2026-12-31)
+
+On the seven recordings of the second build (the contaminated first lost-couriers left out), offline. The baseline:
+the live model 21.0 on average, the rules alone 5.3, the naive method (the first alert's service) 17.3. The rules
+ranked the api first in every payment incident, and the model followed them.
+
+What the recordings showed, and the fix (in the AIOps template, general; the details in its `docs/aiops/notes.md`):
+
+| In the recordings                                                                                  | The fix                                                                   |
+| -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| the logs say `api`, `payment-provider` (the container), the traces and alerts `dishpatch-api`, ... | logs joined to their span's service by `trace_id` and `span_id`           |
+| the provider's normal declines (402) were failed client spans in the api in every incident         | a 4xx answer is no fault                                                  |
+| payment-down: the api's calls to the provider got no answer (499 on the provider's side)           | a call with no answer is the callee's error; the deepest failing one wins |
+| lost-couriers: the load generator's failed requests and one slow order made two wrong candidates   | an outside client counts for no one; slowness needs 2 seconds of own time |
+| `PaymentCircuitOpen` fires on the api, but says the provider failed                                | a `dependency` label, added here by the copy script (below)               |
+
+**After:** the rules 55.1, the model 53.1 (7 Bedrock calls, under a tenth of a cent), the right service first in all
+seven; the categories are still the weak part (`errors` where the truth says `unavailable` or `connection_leak`).
+Seven incidents are few: the next live run's incidents, which the tuning has not seen, are the real test.
+
+**The `dependency` label here:** the app's rule file stays as the app wrote it; `.github/scripts/check-dishpatch-k8s.py`
+adds `dependency: dishpatch-payment-provider` to `PaymentCircuitOpen` when it writes the PrometheusRule, the same way
+it adds `namespace` (phase E).
+
+**Also seen:** the build-time diagnoses "beyla memory_leak" were real OOMKills of Beyla while the nodes filled up, not
+only Karpenter's evictions: Beyla's memory limit during a build is a platform item for later.
