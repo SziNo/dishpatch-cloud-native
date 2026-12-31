@@ -428,3 +428,10 @@ shorter lookback is not free: a slow cause that began more than 10 minutes befor
 filling up for an hour) is outside the window, but its metrics still show the trend inside it. The diagnosis quality
 itself (the model blamed the caller instead of the failing callee in three of seven) is tuning, in the project that
 has the recordings.
+
+## The README round after Dishpatch's live session (2026-12-30)
+
+The README got "When something goes wrong" (the AIOps layer's own cases: incidents too close together, Karpenter's
+node emptying read as an incident, Tempo out of memory, no diagnosis; the platform's own are in the upstream README)
+and "The twelve factors": the platform's table, the same as upstream's, and what the AIOps layer adds, the analyzer
+as a twelve-factor app among them. No code changed.
