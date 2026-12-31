@@ -13,6 +13,9 @@ without it.
 | [eks-jogosultsagok.md](eks-jogosultsagok.md) ("md" in comments)            | the **theory** of AWS and Kubernetes permissions, and why EKS works the way it does | Hungarian |
 | [notes.md](notes.md)                                                       | **why** it was decided so, with the alternatives, and what the live tests found     | English   |
 | [guides/questions/check-questions.md](guides/questions/check-questions.md) | **do you understand it?** Questions per topic, the answers folded                   | English   |
+| [guides/00-foundations.md](guides/00-foundations.md)                       | **the basic words**, for someone new to the cloud, Kubernetes and Terraform         | English   |
+| [guides/glossary.md](guides/glossary.md)                                   | **what does this word mean?** One line each, with where it is explained             | English   |
+| [guides/the-projects-as-examples.md](guides/the-projects-as-examples.md)   | **how was it used for real?** The four projects, topic by topic, and their failures | English   |
 | [k8s/apps/README.md](../k8s/apps/README.md)                                | the rules for a project's application folders (GitOps)                              | English   |
 
 The code itself is the fifth document: every file starts with a comment that says what it is for, and the comments
@@ -41,9 +44,26 @@ Good habits on the way:
   The guides' "When it fails" tables tell you what to expect.
 - **Explain it to someone** (or to a rubber duck). If you cannot explain it simply, you do not understand it yet.
 
+## Before you start: if all of this is new
+
+If "VPC", "pod", "Terraform state" or "pull request" mean nothing yet, start here, not with the theory below:
+
+1. [guides/00-foundations.md](guides/00-foundations.md): every basic idea in plain words, each with an example from
+   this platform and the projects (about an hour).
+2. The check questions' topic 17, ["The basics"](guides/questions/check-questions.md#17-the-basics): answer them
+   before you go on.
+3. Keep the [glossary](guides/glossary.md) open while you read the rest.
+4. Whenever a guide feels abstract, look the topic up in
+   [the projects as examples](guides/the-projects-as-examples.md): where a real application used it, and what went
+   wrong.
+
+You do not need to know everything on that page by heart: it is enough to recognize the words, so the guides can
+teach the details.
+
 ## Stage 0: the foundations
 
-Before the platform itself, the concepts everything else is built on. If they are familiar, skim them.
+Before the platform itself, the concepts everything else is built on: the permissions of AWS and Kubernetes. If they
+are familiar, skim them.
 
 | Read                                                 | What you get                                                         |
 | ---------------------------------------------------- | -------------------------------------------------------------------- |
@@ -122,6 +142,9 @@ The best material of the repository: real failures, found on a real account, wit
 
 - notes: "Live test 1", "Live test 2"; md 17 and 21 (the same, seen through permissions).
 
+- The projects' live tests: [the projects as examples](guides/the-projects-as-examples.md), "The live tests as case
+  studies", and each project's `docs/project-notes.md`, "Phase H".
+
 Read each problem like a puzzle: read the **symptom**, stop, and write down what you would check first and what you
 think the cause is. Then read on. Compare your path with the one in the notes. These are also the stories to tell
 in an interview: a problem, how it was narrowed down, the fix, and the lesson.
@@ -136,6 +159,23 @@ When the platform is clear, the rest of the md widens it to real projects:
 | 14     | troubleshooting: a symptom → cause → check table                                 |
 | 15     | a checklist and a glossary: use it to test yourself on every word                |
 | 16     | a shared AWS account: what is common, how to keep yours apart                    |
+
+## Stage 7: the AIOps layer (this template)
+
+This template adds an AIOps layer to the platform: traces, general alerts, and an analyzer that turns an alert into a
+diagnosis. Learn it after the platform, at least after Stages 1 to 3 and observability (topic 9).
+
+| Read                                                                                               | What you get                                                        |
+| -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| [guides/aiops/00-start-here.md](guides/aiops/00-start-here.md)                                     | what AIOps is, what happens when something breaks, what is where    |
+| [guides/aiops/10-one-incident-start-to-finish.md](guides/aiops/10-one-incident-start-to-finish.md) | one incident by hand, then by the analyzer, every point explained   |
+| [guides/aiops/01](guides/aiops/01-the-analyzer.md) to [07](guides/aiops/07-fault-scenarios.md)     | each part with its code: rules, model, traces, the live service     |
+| [guides/aiops/08-tools-and-alternatives.md](guides/aiops/08-tools-and-alternatives.md)             | every tool, why it was chosen, what else could do it                |
+| [guides/aiops/09-tuning-on-real-incidents.md](guides/aiops/09-tuning-on-real-incidents.md)         | how it was measured and tuned on fifteen real incidents (Dishpatch) |
+| [aiops/notes.md](aiops/notes.md), [aiops/questions.md](aiops/questions.md)                         | the decisions and their alternatives; questions to check yourself   |
+
+**Check yourself:** run guide 10's "Change it and see" table yourself, then explain, without looking, why removing
+the deploy history costs more points than removing the traces.
 
 ## Before an interview
 

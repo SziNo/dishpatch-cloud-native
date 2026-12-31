@@ -123,6 +123,11 @@ tuned, and what it still gets wrong: guide 09.
 
 ## Reading order
 
+**The quickest way in:** after this page, read [guide 10](10-one-incident-start-to-finish.md): one small incident
+worked through, first the way a person would, then exactly what the analyzer does with it, point by point. Then come
+back to 01 for the details. New to the platform's own words (pod, alert rule, Terraform...)? The platform's
+[foundations](../00-foundations.md) and [glossary](../glossary.md) come first.
+
 | Guide                                                                    | What it adds                                                                     |
 | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
 | [01-the-analyzer.md](01-the-analyzer.md)                                 | the snapshot, the rules and their points, the evidence, the score                |
@@ -134,6 +139,7 @@ tuned, and what it still gets wrong: guide 09.
 | [07-fault-scenarios.md](07-fault-scenarios.md)                           | incidents with a known cause, for measuring                                      |
 | [08-tools-and-alternatives.md](08-tools-and-alternatives.md)             | every tool used here: what it does, why it was chosen, what else could do it     |
 | [09-tuning-on-real-incidents.md](09-tuning-on-real-incidents.md)         | how it was measured and tuned on fifteen real incidents, and what it still lacks |
+| [10-one-incident-start-to-finish.md](10-one-incident-start-to-finish.md) | one incident worked through: by hand, then every point, the prompt, the score    |
 
 ## Words used everywhere
 
