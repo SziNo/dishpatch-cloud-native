@@ -76,13 +76,13 @@ configMapGenerator:
 images:
   - name: api
     newName: ghcr.io/szino/dishpatch-cloud-native/api
-    newTag: 67c700a6c1df9e53a6fd9b5e479d70bfe450ff06
+    newTag: 02eedc790aa9701c96b31045bce819eb65843b50
   - name: payment-provider
     newName: ghcr.io/szino/dishpatch-cloud-native/payment-provider
-    newTag: 67c700a6c1df9e53a6fd9b5e479d70bfe450ff06
+    newTag: 02eedc790aa9701c96b31045bce819eb65843b50
   - name: kitchen-worker
     newName: ghcr.io/szino/dishpatch-cloud-native/kitchen-worker
-    newTag: 67c700a6c1df9e53a6fd9b5e479d70bfe450ff06
+    newTag: 02eedc790aa9701c96b31045bce819eb65843b50
   - name: dispatch-worker
     newName: ghcr.io/szino/dishpatch-cloud-native/dispatch-worker
-    newTag: 67c700a6c1df9e53a6fd9b5e479d70bfe450ff06
+    newTag: 02eedc790aa9701c96b31045bce819eb65843b50
